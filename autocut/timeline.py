@@ -118,6 +118,8 @@ def caption_items(doc: dict, selection: dict, profile: StyleProfile | None, opts
     y = {"top": 0.1, "middle": 0.5}.get(pos, 0.76 if H > W else 0.9)
     rel = profile.caption_height if (profile and profile.caption_height) else 0.045
     size = float(np.clip(rel * 1.05, 0.032 if H > W else 0.028, 0.06))
+    cap = ((profile.elements if profile else None) or {}).get("caption") or {}
+    cap_anim = cap.get("anim_in") if cap.get("anim_in") in ("fade", "pop") else "none"
     items = []
     for a, b, text in lines:
         # which clip is this line in? anchor it to the source time of its first word
@@ -129,9 +131,37 @@ def caption_items(doc: dict, selection: dict, profile: StyleProfile | None, opts
                       "text": text, "x": 0.5, "y": y, "scale": 1.0, "rotation": 0.0, "kind": "caption",
                       "style": {"size": round(size * opts.caption_scale, 4), "color": "#FFFFFF",
                                 "outline": "#101010", "bold": False, "box": False,
-                                "karaoke": opts.caption_style == "karaoke"},
+                                "karaoke": opts.caption_style == "karaoke", "anim_in": cap_anim,
+                                "anim_out": "none"},
                       "auto": True, "edited": False})
     return items
+
+
+def expressive_moments(doc: dict, fa: Callable) -> list[dict]:
+    """The most expressive second of every clip (laughter / energy), with a mood guess
+    (laughter | shock | food | energy), best first."""
+    moments = []
+    for c in doc["clips"]:
+        f = fa(c["hash"])
+        a, b = int(c["start"]), max(int(c["start"]) + 1, int(np.ceil(c["end"])))
+        lau = f.scores["laughter"][a:b]
+        en = f.scores["energy"][a:b]
+        if not len(en):
+            continue
+        score = 1.5 * lau / max(0.02, float(f.scores["laughter"].max())) + en
+        i = int(np.argmax(score))
+        t = a + i + 0.5
+        words = [w["word"].lower() for w in f.words if c["start"] <= w["start"] < c["end"]]
+        text = "".join(words)
+        mood = ("laughter" if lau[i] >= 0.5 * float(f.scores["laughter"].max()) and lau[i] > 0.02 else
+                "shock" if any(k in text for k in ("oh my", "wow", "what", "omg")) else
+                "food" if any(k in text for k in ("eat", "food", "dumpling", "noodle", "sauce", "oil", "lunch", "yum")) else
+                "energy")
+        face = f.face_area[min(len(f.face_area) - 1, int(t))] if len(f.face_area) else 0
+        moments.append({"clip": c, "t": min(max(t, c["start"]), c["end"] - 0.3), "score": float(score[i]),
+                        "mood": mood, "face": float(face)})
+    moments.sort(key=lambda m: -m["score"])
+    return moments
 
 
 def effect_items(doc: dict, selection: dict, profile: StyleProfile | None, opts: RenderOptions) -> dict:
@@ -190,41 +220,46 @@ def effect_items(doc: dict, selection: dict, profile: StyleProfile | None, opts:
                 out["effects"].append({"id": _id("e"), "clip": c["id"], "kind": "flash",
                                        "offset": round(max(0.0, cdur - 0.05), 3), "dur": 0.12,
                                        "auto": True, "edited": False})
+    # the references' own stickers (lifted out of them), placed where the references put them
+    el = (profile.elements if profile else None) or {}
+    learned = []
+    if opts.learned_stickers is not False and opts.stickers is not False:
+        from .elements import enabled as el_enabled
+        from .library import resolve
+
+        if opts.learned_stickers or el_enabled(el)["learned_stickers"]:
+            for st in el.get("stickers", []):
+                try:
+                    resolve(st["asset"], "stickers")
+                    learned.append(st)
+                except FileNotFoundError:
+                    pass
+    if learned:
+        on["stickers"] = True
     # stickers / shakes at the most expressive moments
     if on["stickers"] or on["shake"]:
-        moments = []
-        for c in clips:
-            f = fa(c["hash"])
-            a, b = int(c["start"]), max(int(c["start"]) + 1, int(np.ceil(c["end"])))
-            lau = f.scores["laughter"][a:b]
-            en = f.scores["energy"][a:b]
-            if not len(en):
-                continue
-            score = 1.5 * lau / max(0.02, float(f.scores["laughter"].max())) + en
-            i = int(np.argmax(score))
-            t = a + i + 0.5
-            words = [w["word"].lower() for w in f.words if c["start"] <= w["start"] < c["end"]]
-            text = "".join(words)
-            mood = ("laughter" if lau[i] >= 0.5 * float(f.scores["laughter"].max()) and lau[i] > 0.02 else
-                    "shock" if any(k in text for k in ("oh my", "wow", "what", "omg")) else
-                    "food" if any(k in text for k in ("eat", "food", "dumpling", "noodle", "sauce", "oil", "lunch", "yum")) else
-                    "energy")
-            face = f.face_area[min(len(f.face_area) - 1, int(t))] if len(f.face_area) else 0
-            moments.append({"clip": c, "t": min(t, c["end"] - 0.3), "score": float(score[i]), "mood": mood,
-                            "face": float(face)})
-        moments.sort(key=lambda m: -m["score"])
+        moments = expressive_moments(doc, fa)
         if on["stickers"]:
-            rate = fx.get("stickers_per_minute") or 3.0
+            rate = max(fx.get("stickers_per_minute") or 0, el.get("stickers_per_minute") or 0) or 3.0
             n = max(1, min(len(moments), int(round(rate * dur / 60))))
             size = float(np.clip(fx.get("sticker_size", 0.12) or 0.12, 0.06, 0.25))
+            # learned stickers in proportion to how often the references use each one
+            pool = [st for st in learned for _ in range(max(1, int(st.get("uses", 1))))]
             for k, m in enumerate(moments[:n]):
                 c = m["clip"]
-                xs = 0.8 if k % 2 == 0 else 0.2  # beside the face, alternating sides
-                out["stickers"].append({"id": _id("k"), "clip": c["id"], "offset": round(max(0.0, m["t"] - c["start"] - 0.2), 3),
-                                        "dur": round(float(fx.get("sticker_seconds", 1.5) or 1.5), 2),
-                                        "asset": pick_sticker(m["mood"], k), "x": xs, "y": 0.3,
-                                        "scale": 1.0, "w": size, "rotation": -8.0 if k % 2 else 8.0,
-                                        "auto": True, "edited": False})
+                item = {"id": _id("k"), "clip": c["id"], "offset": round(max(0.0, m["t"] - c["start"] - 0.2), 3),
+                        "dur": round(float(fx.get("sticker_seconds", 1.5) or 1.5), 2), "scale": 1.0,
+                        "auto": True, "edited": False}
+                if pool:
+                    st = pool[k % len(pool)]
+                    places = st.get("places") or [[st.get("x", 0.8), st.get("y", 0.25), st.get("size", 0.12)]]
+                    px, py, ps = places[k % len(places)]
+                    item.update(asset=st["asset"], x=px, y=py, w=float(np.clip(ps, 0.05, 0.4)), rotation=0.0,
+                                dur=round(float(st.get("seconds", 1.5)), 2))
+                else:
+                    item.update(asset=pick_sticker(m["mood"], k), x=0.8 if k % 2 == 0 else 0.2, y=0.3, w=size,
+                                rotation=-8.0 if k % 2 else 8.0)  # beside the face, alternating sides
+                out["stickers"].append(item)
         if on["shake"]:
             rate = fx.get("shakes_per_minute") or 2.0
             for m in moments[:max(1, int(round(rate * dur / 60)))]:
@@ -251,6 +286,21 @@ def build_document(selection: dict, spec: EditSpec | None = None, profile: Style
         doc["texts"] = caption_items(doc, selection, profile, opts)
     for k, v in effect_items(doc, selection, profile, opts).items():
         doc[k] = v
+    # vlog text elements (intro / chapters / commentary / outro / date stamp) and fades
+    from . import titles
+    from .select import FileAnalysis
+
+    fas: dict = {}
+
+    def fa(h: str):
+        if h not in fas:
+            fas[h] = FileAnalysis(h)
+        return fas[h]
+
+    fps = doc["canvas"]["fps"]
+    clip_len = lambda c: clip_frames(c, fps) / fps  # noqa: E731
+    doc["texts"] += titles.text_items(doc, profile, opts, fa, clip_starts(doc), clip_len)
+    doc["effects"] += titles.fade_items(doc, profile, opts, clip_len)
     if keep:
         ids = {c["id"] for c in doc["clips"]}
         for tr in TRACKS:
@@ -316,7 +366,23 @@ def _ass_color(hexstr: str, alpha: int = 0) -> str:
     return f"&H{alpha:02X}{b}{g}{r}".upper()
 
 
+def _anim_tags(anim_in: str, anim_out: str, x: float, y: float, W: int, dur_ms: int) -> tuple[str, str]:
+    """(position tags, animation tags) for a text item."""
+    pos = f"\\pos({x:.0f},{y:.0f})"
+    tags = ""
+    fin = 300 if anim_in == "fade" else 120 if anim_in in ("slide", "pop") else 0
+    fout = 250 if anim_out == "fade" else 0
+    if fin or fout:
+        tags += f"\\fad({min(fin, dur_ms // 3)},{min(fout, dur_ms // 3)})"
+    if anim_in == "slide":
+        pos = f"\\move({x - 0.12 * W:.0f},{y:.0f},{x:.0f},{y:.0f},0,380)"
+    elif anim_in == "pop":
+        tags += "\\fscx35\\fscy35\\t(0,160,\\fscx112\\fscy112)\\t(160,260,\\fscx100\\fscy100)"
+    return pos, tags
+
+
 def write_ass(doc: dict, path: Path) -> int:
+    from .elements import FONTS
     from .stylematch import _ass_time
 
     W, H = doc["canvas"]["w"], doc["canvas"]["h"]
@@ -332,15 +398,34 @@ def write_ass(doc: dict, path: Path) -> int:
         text = it["text"]
         if it.get("kind") == "caption":
             text = text.lower() if case == "lower" else text.upper() if case == "upper" else text
-        text = text.replace("{", "(").replace("}", ")").replace("\n", "\\N")
-        tags = (f"\\an5\\pos({it['x'] * W:.0f},{it['y'] * H:.0f})\\fs{size}"
+        text = text.replace("{", "(").replace("}", ")")
+        family, _, italic = FONTS.get(st.get("font") or "sans", FONTS["sans"])
+        dur_ms = int((span[1] - span[0]) * 1000)
+        anim_in, anim_out = st.get("anim_in", "none"), st.get("anim_out", "none")
+        pos, anim = _anim_tags(anim_in, anim_out, it["x"] * W, it["y"] * H, W, dur_ms)
+        tags = (f"\\an5{pos}\\fn{family}\\fs{size}"
                 f"\\1c{_ass_color(st.get('color', '#FFFFFF'))}\\3c{_ass_color(st.get('outline', '#101010'))}"
-                f"\\bord{max(1, size // 14)}\\shad1" + ("\\b1" if st.get("bold") else ""))
+                f"\\bord{max(1, size // 14)}\\shad1" + ("\\b1" if st.get("bold") else "") +
+                ("\\i1" if italic or st.get("italic") else ""))
         if abs(it.get("rotation", 0)) > 0.1:
             tags += f"\\frz{-it['rotation']:.1f}"
         if st.get("box"):
             tags += f"\\3c{_ass_color(st.get('box_color', '#000000'), 0x40)}\\bord{max(4, size // 4)}"
-        events.append(f"Dialogue: 0,{_ass_time(span[0])},{_ass_time(span[1])},Caption,,0,0,0,,{{{tags}}}{text}")
+        if anim_in == "typewriter" and len(text) > 1:
+            # letters appear one by one; the hidden rest keeps the line's layout fixed
+            n = len(text)
+            typing = min(1.2, 0.06 * n, (span[1] - span[0]) * 0.5)
+            fade_out = "\\fad(0,250)" if anim_out == "fade" else ""
+            for k in range(1, n + 1):
+                a = span[0] + typing * (k - 1) / n
+                b = span[0] + typing * k / n if k < n else span[1]
+                shown = text[:k].replace("\n", "\\N")
+                rest = text[k:].replace("\n", "\\N")
+                body = shown + (f"{{\\alpha&HFF&}}{rest}" if rest else "")
+                events.append(f"Dialogue: 0,{_ass_time(a)},{_ass_time(b)},Caption,,0,0,0,,{{{tags}{fade_out if k == n else ''}}}{body}")
+            continue
+        text = text.replace("\n", "\\N")
+        events.append(f"Dialogue: 0,{_ass_time(span[0])},{_ass_time(span[1])},Caption,,0,0,0,,{{{tags}{anim}}}{text}")
     header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {W}
@@ -428,15 +513,19 @@ def render_document(doc: dict, out: Path, *, profile: StyleProfile | None = None
             span = resolve_time(doc, {**it, "dur": 0.01}, starts)
             if span:
                 sfx.append({"path": resolve(it["asset"], "sfx"), "t": span[0], "gain_db": it.get("gain_db", -6.0)})
-        flashes = []
+        flashes, fades = [], []
         for it in doc["effects"]:
-            if it["kind"] == "flash":
+            if it["kind"] in ("flash", "fade_out", "fade_in"):
                 span = resolve_time(doc, it, starts)
-                if span:
+                if not span:
+                    continue
+                if it["kind"] == "flash":
                     flashes.append(span)
+                else:
+                    fades.append({"t0": span[0], "t1": span[1], "kind": it["kind"][5:], "color": it.get("color", "black")})
         info = render_timeline(tclips, out, fps=fps, size=(W, H), subtitles=subs if n_text else None,
                                preview=preview, fontsdir=ASSETS_DIR / "fonts", loudness=opts.loudness_lufs,
-                               overlays=overlays, sfx=sfx, flashes=flashes, progress=progress)
+                               overlays=overlays, sfx=sfx, flashes=flashes, fades=fades, progress=progress)
         info.update({"texts": n_text, "stickers": len(overlays), "sounds": len(sfx), "flashes": len(flashes),
                      "zooms": sum(1 for e in doc["effects"] if e["kind"] == "zoom"),
                      "shakes": sum(1 for e in doc["effects"] if e["kind"] == "shake")})

@@ -102,6 +102,10 @@ def list_stickers() -> list[dict]:
         if f.suffix.lower() in IMAGE_EXTS:
             items.append({"id": f"user:{f.name}", "name": f.stem, "kind": _kind_of(f.stem, names) or f.stem,
                           "path": str(f), "source": "yours"})
+    learned = user_dir("stickers") / "learned"
+    for f in sorted(learned.glob("*.png")):
+        items.append({"id": f"learned:{f.name}", "name": "from your reference", "kind": "learned",
+                      "path": str(f), "source": "references"})
     for f in sorted((ASSETS_DIR / "stickers").glob("*.png")):
         items.append({"id": f"builtin:{f.stem}", "name": f.stem.replace("_", " "), "kind": f.stem,
                       "path": str(f), "source": "built-in"})
@@ -116,7 +120,12 @@ def resolve(asset_id: str, kind: str) -> Path:
         else:
             p = ensure_builtin_sfx().get(name, builtin_sfx_dir() / f"{name}.wav")
     else:
-        p = (user_dir("stickers") / Path(name).name) if src == "user" else (ASSETS_DIR / "stickers" / f"{Path(name).name}.png")
+        if src == "user":
+            p = user_dir("stickers") / Path(name).name
+        elif src == "learned":
+            p = user_dir("stickers") / "learned" / Path(name).name
+        else:
+            p = ASSETS_DIR / "stickers" / f"{Path(name).name}.png"
     if not p.exists():
         raise FileNotFoundError(f"{kind} '{asset_id}' not found")
     return p

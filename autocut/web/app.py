@@ -154,6 +154,9 @@ def create_app() -> FastAPI:
         return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json")
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    from ..config import ASSETS_DIR
+
+    app.mount("/fonts", StaticFiles(directory=ASSETS_DIR / "fonts"), name="fonts")
 
     # ------------------------------------------------------------------ auth
     @app.post("/api/login")

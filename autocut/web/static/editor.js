@@ -27,7 +27,16 @@ const ICON = {
   back: '<svg viewBox="0 0 24 24"><path d="M13 6l-6 6 6 6M19 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   vol: '<svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>',
 };
-const SWATCHES = ["#FFFFFF", "#111111", "#FFD84D", "#FF5A5F", "#45C9E0", "#7BE07B", "#C38BFF", "#FF9F43"];
+const SWATCHES = ["#FFFFFF", "#111111", "#FFD84D", "#FF5A5F", "#45C9E0", "#7BE07B", "#C38BFF", "#FF9F43", "#FCD7E8", "#F7A538"];
+// fonts bundled with autocut (same ones the renderer uses); keys match elements.FONTS
+const FONTS = {
+  sans: ["Clean", "'AC Inter', Inter, sans-serif", false], serif: ["Serif", "'AC Playfair', serif", false],
+  serif_italic: ["Elegant", "'AC Playfair Italic', serif", true], script: ["Script", "'AC Dancing', cursive", false],
+  formal_script: ["Fancy", "'AC Vibes', cursive", false], handwritten: ["Handwritten", "'AC Caveat', cursive", false],
+  pixel: ["Camcorder", "'AC VT323', monospace", false],
+};
+const ANIMS = { none: "None", fade: "Fade", pop: "Pop", slide: "Slide", typewriter: "Type on" };
+const KIND_LABEL = { title: "Title", chapter: "Chapter", commentary: "Comment", outro: "Outro", stamp: "Date", caption: "Caption" };
 
 let E = null;
 const fmt = (s) => { s = Math.max(0, s); const m = Math.floor(s / 60); return `${String(m).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`; };
@@ -192,11 +201,14 @@ function drawPreview() {
   const box = $("#ed-box"); if (!box) return;
   const ovs = $("#ed-ovs"), W = box.clientWidth, H = box.clientHeight, st = starts(), opts = E.doc.options || {};
   // effects at the playhead: zoom cut, flash, shake
-  let zoom = 1, flash = 0, shake = false;
+  let zoom = 1, flash = 0, shake = false, dark = 0;
   for (const e of items("effects")) {
     const sp = span(e, st); if (!sp || E.t < sp[0] || E.t > sp[1]) continue;
+    const p = (E.t - sp[0]) / Math.max(0.05, sp[1] - sp[0]);
     if (e.kind === "zoom") zoom = e.scale || 1.15; else if (e.kind === "flash") flash = 0.8; else if (e.kind === "shake") shake = true;
+    else if (e.kind === "fade_out") dark = Math.max(dark, p); else if (e.kind === "fade_in") dark = Math.max(dark, 1 - p);
   }
+  box.style.filter = dark > 0.01 ? `brightness(${(1 - dark).toFixed(3)})` : "";
   const jx = shake ? Math.sin(E.t * 47) * 6 : 0, jy = shake ? Math.cos(E.t * 39) * 6 : 0;
   $("#ed-video").style.transform = `translate(${jx}px,${jy}px) scale(${zoom * (shake ? 1.06 : 1)})`;
   $("#ed-flash").style.opacity = flash;
@@ -213,10 +225,23 @@ function drawPreview() {
     let text = it.text;
     if (it.kind === "caption") text = opts.caption_case === "lower" ? text.toLowerCase() : opts.caption_case === "upper" ? text.toUpperCase() : text;
     const outline = s.outline || "#111";
-    html += `<div class="ed-ov ed-text" data-track="texts" data-id="${it.id}" style="left:${it.x * W}px;top:${it.y * H}px;font-size:${size}px;color:${s.color || "#fff"};
+    const [, fam, ital] = FONTS[s.font] || FONTS.sans;
+    // animation preview (same timings as the renderer)
+    const a = E.t - sp[0], b = sp[1] - E.t;
+    let op = 1, sc = 1, dx = 0, shown = esc(text);
+    if (s.anim_in === "fade") op = Math.min(1, a / 0.3);
+    else if (s.anim_in === "slide") { const q = Math.min(1, a / 0.38); dx = -0.12 * W * (1 - q); op = Math.min(1, a / 0.12); }
+    else if (s.anim_in === "pop") sc = a < 0.16 ? 0.35 + (1.12 - 0.35) * a / 0.16 : a < 0.26 ? 1.12 - 0.12 * (a - 0.16) / 0.1 : 1;
+    else if (s.anim_in === "typewriter") {
+      const n = text.length, typing = Math.min(1.2, 0.06 * n, (sp[1] - sp[0]) * 0.5), k = Math.min(n, Math.ceil(n * a / Math.max(0.01, typing)));
+      shown = esc(text.slice(0, k)) + `<span style="opacity:0">${esc(text.slice(k))}</span>`;
+    }
+    if (s.anim_out === "fade") op = Math.min(op, b / 0.25);
+    html += `<div class="ed-ov ed-text" data-track="texts" data-id="${it.id}" style="left:${it.x * W + dx}px;top:${it.y * H}px;font-size:${size}px;color:${s.color || "#fff"};
+      font-family:${fam};${ital ? "font-style:italic;" : ""}opacity:${Math.max(0, op).toFixed(2)};
       ${s.bold ? "font-weight:800;" : ""}${s.box ? `background:${s.box_color || "rgba(0,0,0,.6)"};border-radius:.25em;` : ""}
       text-shadow:-1px -1px 0 ${outline},1px -1px 0 ${outline},-1px 1px 0 ${outline},1px 1px 0 ${outline};
-      transform:translate(-50%,-50%) rotate(${it.rotation || 0}deg)">${esc(text)}</div>`;
+      transform:translate(-50%,-50%) rotate(${it.rotation || 0}deg) scale(${sc.toFixed(3)})">${shown}</div>`;
   }
   ovs.innerHTML = html;
   const sel = E.sel && E.sel.type !== "clip" ? ovs.querySelector(`[data-id="${E.sel.id}"]`) : null;
@@ -308,10 +333,11 @@ function drawTimeline() {
     return `<div class="ed-blk ${cls} ${sel ? "sel" : ""}" data-track="${track}" data-id="${it.id}" style="left:${X(sp[0])}px;top:${ROWS[track]}px;width:${w}px;${sel ? "touch-action:none" : ""}">${label}
       ${sel && it.dur ? `<div class="ed-trim l" data-trim="l" style="width:16px">‹</div><div class="ed-trim r" data-trim="r" style="width:16px">›</div>` : ""}</div>`;
   };
-  for (const it of items("texts")) h += blk("texts", it, it.kind === "caption" ? "caption" : "text", esc(it.text));
+  for (const it of items("texts")) h += blk("texts", it, it.kind === "caption" ? "caption" : "text",
+    (it.kind && it.kind !== "caption" && KIND_LABEL[it.kind] ? `<b style="opacity:.7;margin-right:6px">${KIND_LABEL[it.kind]}</b>` : "") + esc(it.text));
   for (const it of items("stickers")) h += blk("stickers", it, "sticker", `<img src="${stickerUrl(it.asset)}" alt="">`);
   for (const it of items("sounds")) h += blk("sounds", { ...it, dur: 0.6 }, "sound", "♪ " + esc((it.asset.split(":")[1] || "").replace(/_/g, " ").replace(/\.\w+$/, "")));
-  for (const it of items("effects")) h += blk("effects", it, "effect", { zoom: "Zoom", flash: "Flash", shake: "Shake" }[it.kind] || it.kind);
+  for (const it of items("effects")) h += blk("effects", it, "effect", { zoom: "Zoom", flash: "Flash", shake: "Shake", fade_out: "Fade out", fade_in: "Fade in" }[it.kind] || it.kind);
   inner.innerHTML = h;
   E.progScroll = true; tl.scrollLeft = E.t * pps;
   wireTimeline();
@@ -482,6 +508,11 @@ function editText(it) {
 function styleText(it) {
   const st = it.style || (it.style = {});
   sheet(`<h2>Style</h2>
+    <label class="field">Font</label><div class="ed-chips" id="fn">${Object.entries(FONTS).map(([k, [lab, fam, it2]]) =>
+      `<button data-f="${k}" aria-pressed="${(st.font || "sans") === k}" style="font-family:${fam};${it2 ? "font-style:italic;" : ""}">${lab}</button>`).join("")}</div>
+    <label class="field">Animation</label><div class="ed-chips" id="an">${Object.entries(ANIMS).filter(([k]) => it.kind !== "caption" || k !== "typewriter").map(([k, lab]) =>
+      `<button data-a="${k}" aria-pressed="${(st.anim_in || "none") === k}">${lab}</button>`).join("")}</div>
+    <div class="toggle"><span>Fade out at the end</span><label class="switch"><input type="checkbox" id="fo" ${st.anim_out === "fade" ? "checked" : ""}><span></span></label></div>
     <label class="field">Size</label><input type="range" id="sz" min="0.02" max="0.2" step="0.005" value="${st.size || 0.045}">
     <label class="field">Colour</label><div class="ed-swatches" id="sw">${SWATCHES.map((c) => `<button style="background:${c}" data-c="${c}" aria-pressed="${(st.color || "#FFFFFF").toUpperCase() === c}" aria-label="${c}"></button>`).join("")}</div>
     <label class="field">Outline</label><div class="ed-swatches" id="ol">${SWATCHES.map((c) => `<button style="background:${c}" data-c="${c}" aria-pressed="${(st.outline || "#111111").toUpperCase() === c}" aria-label="${c}"></button>`).join("")}</div>
@@ -493,6 +524,9 @@ function styleText(it) {
     $("#sz", s).onchange = (e) => upd(() => (st.size = +e.target.value));
     $$("#sw button", s).forEach((b) => b.onclick = () => { $$("#sw button", s).forEach((x) => x.setAttribute("aria-pressed", x === b)); upd(() => (st.color = b.dataset.c)); });
     $$("#ol button", s).forEach((b) => b.onclick = () => { $$("#ol button", s).forEach((x) => x.setAttribute("aria-pressed", x === b)); upd(() => (st.outline = b.dataset.c)); });
+    $$("#fn button", s).forEach((b) => b.onclick = () => { $$("#fn button", s).forEach((x) => x.setAttribute("aria-pressed", x === b)); upd(() => (st.font = b.dataset.f)); });
+    $$("#an button", s).forEach((b) => b.onclick = () => { $$("#an button", s).forEach((x) => x.setAttribute("aria-pressed", x === b)); upd(() => (st.anim_in = b.dataset.a)); });
+    $("#fo", s).onchange = (e) => upd(() => (st.anim_out = e.target.checked ? "fade" : "none"));
     $("#bd", s).onchange = (e) => upd(() => (st.bold = e.target.checked));
     $("#bx", s).onchange = (e) => upd(() => (st.box = e.target.checked));
     const all = $("#all", s);
@@ -521,7 +555,9 @@ function pickEffect(cb) {
   sheet(`<h2>Effects</h2><div class="stack">
     <button class="btn block" data-k="zoom">Zoom cut — jump in closer</button>
     <button class="btn block" data-k="flash">Flash — quick white flash</button>
-    <button class="btn block" data-k="shake">Shake — camera shake</button></div>`, (s, close) => { $$("[data-k]", s).forEach((b) => b.onclick = () => { close(); cb(b.dataset.k); }); });
+    <button class="btn block" data-k="shake">Shake — camera shake</button>
+    <button class="btn block" data-k="fade_out">Fade out — to black</button>
+    <button class="btn block" data-k="fade_in">Fade in — from black</button></div>`, (s, close) => { $$("[data-k]", s).forEach((b) => b.onclick = () => { close(); cb(b.dataset.k); }); });
 }
 function captionsSheet() {
   const caps = E.doc.texts.filter((t) => t.kind === "caption");

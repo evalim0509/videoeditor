@@ -68,6 +68,8 @@ class StyleProfile(BaseModel):
     lab_std: list[float] = Field(default_factory=list)
     # sound effects / visual effects / stickers seen in the references (see effects.py)
     effects: dict = Field(default_factory=dict)
+    # vlog text & graphics: intro/chapter/outro titles, commentary, date stamp, lifted stickers
+    elements: dict = Field(default_factory=dict)
 
 
 # ---------------------------------------------------------------- per-reference measurements
@@ -400,6 +402,10 @@ def explain(p: StyleProfile) -> list[str]:
             bits.append(f"camera-shake effects about {e['shakes_per_minute']:.0f} per minute")
         out.append(("Effects: " + "; ".join(bits) + ".") if bits else
                    "No sound effects, stickers or flashy transitions — the edit stays clean.")
+    if p.elements:
+        from .elements import explain as explain_elements
+
+        out += explain_elements(p.elements)
     return out
 
 
@@ -437,5 +443,11 @@ def analyze_references(paths: list[Path], name: str) -> StyleProfile:
         profile.effects = summarize([measure_effects(r.hash) for r in results])
     except Exception as e:  # effects are a bonus; never fail the style analysis because of them
         print(f"[autocut] effect detection skipped: {e}")
+    try:
+        from . import elements
+
+        profile.elements = elements.summarize([elements.measure_elements(r.hash) for r in results])
+    except Exception as e:
+        print(f"[autocut] text/graphics detection skipped: {e}")
     save_profile(profile)
     return profile

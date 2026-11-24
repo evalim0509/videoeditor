@@ -5,9 +5,9 @@
 | # | Element | Choice | Built yet? |
 |---|---|---|---|
 | 1 | Hook opening (best moment first) | Follow | partly (hook-first by mood; not yet from references) |
-| 2 | Intro title card | Follow | no |
-| 3 | Location / chapter titles | Follow | no |
-| 4 | Outro / end card | Follow | no |
+| 2 | Intro title card | Follow | **yes** (batch 1) |
+| 3 | Location / chapter titles | Follow | **yes** (named from the picture) |
+| 4 | Outro / end card | Follow | **yes** (card + fade to black) |
 | 5 | Jump cuts & fast pacing (tighten pauses) | Follow | partly (pacing via clip lengths) |
 | 6 | Zoom cuts (punch-ins) | Follow | yes (currently always on → change to follow) |
 | 7 | Speed-ups / timelapse | Follow | no |
@@ -16,12 +16,12 @@
 | 10 | Montage sections to the beat | Follow | no |
 | 11 | Picture-in-picture / split screen | Follow | no |
 | 12 | Captions of your voice | Follow | yes (follows preset captions) |
-| 13 | Commentary / inner-thought text (suggested, editable) | Follow | no |
-| 14 | Text animations (pop, fade, typewriter, slide) | Follow | no |
-| 15 | Date / time / location stamp | Follow | no |
+| 13 | Commentary / inner-thought text (suggested, editable) | Follow | **yes** |
+| 14 | Text animations (pop, fade, typewriter, slide) | Follow | **yes** |
+| 15 | Date / time / location stamp | Follow | **yes** (date from the clip; no place names offline) |
 | 16 | Emoji stickers | Follow | yes |
-| 17 | Custom aesthetic stickers learned from references | Follow | no |
-| 18 | Arrows & circles | Follow | no |
+| 17 | Custom aesthetic stickers learned from references | Follow | **yes** (lifted out as PNGs) |
+| 18 | Arrows & circles | Follow | **yes** (when the reference has them, they're lifted like stickers) |
 | 19 | Frames & borders | Follow | no |
 | 20 | Texture overlays (grain, light leaks, dust, VHS, glow) | Follow | no |
 | 21 | Colour grade matched to references | **Follow** (changed from "off") | yes (switch default) |
@@ -40,3 +40,7 @@
 cut the sticker out of the reference video (it stays still while the video moves underneath),
 save it as a transparent PNG in a "learned from references" library, and place it in edits the
 way the reference does. Every element stays editable in the timeline editor.
+
+Fonts for titles copy the reference's font *style* with bundled open-licence fonts: clean (Inter),
+serif / elegant italic (Playfair Display), script (Dancing Script), fancy (Great Vibes),
+handwritten (Caveat), camcorder (VT323).

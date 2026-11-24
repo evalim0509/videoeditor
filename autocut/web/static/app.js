@@ -216,6 +216,20 @@ const SETTINGS = [
   { key: "color_match", label: "Match colours to the reference", hint: "Off keeps your original colours", type: "toggle" },
   { key: "face_follow", label: "Keep faces framed when cropping", type: "toggle" },
   { key: "loudness_lufs", label: "Volume level", type: "seg", options: [[-14, "Social media"], [-16, "Podcast"], [-23, "TV"]] },
+  { heading: "Effects & vlog elements", hint: "“Like reference” copies what your reference videos do." },
+  { key: "sound_effects", label: "Sound effects", type: "seg", options: [[null, "Like reference"], [true, "On"], [false, "Off"]] },
+  { key: "stickers", label: "Stickers", type: "seg", options: [[null, "Like reference"], [true, "On"], [false, "Off"]] },
+  { key: "learned_stickers", label: "Use the references' own stickers", type: "seg", options: [[null, "Like reference"], [true, "On"], [false, "Off"]] },
+  { key: "flash", label: "Flash transitions", type: "seg", options: [[null, "Like reference"], [true, "On"], [false, "Off"]] },
+  { key: "shake", label: "Camera shake", type: "seg", options: [[null, "Like reference"], [true, "On"], [false, "Off"]] },
+  { key: "intro_title", label: "Intro title", type: "seg", options: [[null, "Like reference"], [true, "On"], [false, "Off"]] },
+  { key: "title", label: "Title text", type: "text", placeholder: "Suggested from your footage" },
+  { key: "chapter_titles", label: "Chapter titles", type: "seg", options: [[null, "Like reference"], [true, "On"], [false, "Off"]] },
+  { key: "commentary_text", label: "Commentary text", type: "seg", options: [[null, "Like reference"], [true, "On"], [false, "Off"]] },
+  { key: "outro", label: "Outro & fade to black", type: "seg", options: [[null, "Like reference"], [true, "On"], [false, "Off"]] },
+  { key: "date_stamp", label: "Date stamp", type: "seg", options: [[null, "Like reference"], [true, "On"], [false, "Off"]] },
+  { key: "text_font", label: "Title font", type: "seg", options: [[null, "Like reference"], ["sans", "Clean"], ["serif_italic", "Elegant"], ["script", "Script"], ["handwritten", "Handwritten"], ["pixel", "Camcorder"]] },
+  { key: "text_animation", label: "Title animation", type: "seg", options: [[null, "Like reference"], ["none", "None"], ["fade", "Fade"], ["pop", "Pop"], ["slide", "Slide"], ["typewriter", "Type on"]] },
 ];
 
 async function screenProject(pid) {
@@ -491,7 +505,10 @@ function setupMic() {
 function renderSettings(opts) {
   const box = $("#settings");
   box.innerHTML = SETTINGS.map((s) => {
+    if (s.heading) return `<h3 style="margin:18px 0 2px">${s.heading}</h3>${s.hint ? `<p class="small muted">${s.hint}</p>` : ""}`;
     const v = opts[s.key];
+    if (s.type === "text") return `<label class="field">${s.label}</label>
+        <input type="text" data-key="${s.key}" value="${esc(v || "")}" placeholder="${esc(s.placeholder || "")}">`;
     if (s.type === "seg") return `<label class="field">${s.label}</label><div class="seg" data-key="${s.key}">
         ${s.options.map(([val, lab]) => `<button type="button" data-val='${JSON.stringify(val)}' aria-pressed="${JSON.stringify(val) === JSON.stringify(v ?? null)}">${lab}</button>`).join("")}</div>`;
     if (s.type === "toggle") return `<div class="toggle"><div><div style="font-weight:600">${s.label}</div>${s.hint ? `<div class="small muted">${s.hint}</div>` : ""}</div>
@@ -510,6 +527,7 @@ function renderSettings(opts) {
     save(g.dataset.key, JSON.parse(b.dataset.val));
   });
   $$("input[type=checkbox]", box).forEach((c) => c.onchange = () => save(c.dataset.key, c.checked));
+  $$("input[type=text]", box).forEach((t) => t.onchange = () => save(t.dataset.key, t.value.trim() || null));
   $$("input[type=range]", box).forEach((r) => {
     const s = SETTINGS.find((x) => x.key === r.dataset.key);
     r.oninput = () => $(`#lbl-${s.key}`).textContent = s.fmt(r.value);

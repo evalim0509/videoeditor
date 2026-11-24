@@ -33,6 +33,16 @@ class RenderOptions(BaseModel):
     stickers: Optional[bool] = None
     flash: Optional[bool] = None
     shake: Optional[bool] = None
+    # vlog text & graphics (see elements.py): None = do what the reference videos do
+    title: Optional[str] = None                  # intro title text; None = suggested from the footage
+    intro_title: Optional[bool] = None
+    chapter_titles: Optional[bool] = None
+    commentary_text: Optional[bool] = None
+    outro: Optional[bool] = None                 # outro card + fade to black
+    date_stamp: Optional[bool] = None
+    learned_stickers: Optional[bool] = None      # stickers lifted out of the references
+    text_font: Optional[str] = None              # font for titles: sans|serif|serif_italic|script|formal_script|handwritten|pixel
+    text_animation: Optional[str] = None         # none|fade|pop|slide|typewriter
 
     @classmethod
     def from_spec(cls, spec: EditSpec, base: "RenderOptions | None" = None) -> "RenderOptions":

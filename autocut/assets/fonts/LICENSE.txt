@@ -1,5 +1,11 @@
-Inter — Copyright 2016-2023 The Inter Project Authors (https://github.com/rsms/inter)
-Licensed under the SIL Open Font License 1.1 (below).
+Bundled fonts (all licensed under the SIL Open Font License 1.1, full text below):
+- Inter — Copyright 2016-2023 The Inter Project Authors (https://github.com/rsms/inter)
+- Playfair Display — Copyright 2017 The Playfair Display Project Authors (https://github.com/clauseggers/Playfair-Display)
+- Dancing Script — Copyright 2016 The Dancing Script Project Authors (https://github.com/impallari/DancingScript)
+- Caveat — Copyright 2014 The Caveat Project Authors (https://github.com/googlefonts/caveat)
+- VT323 — Copyright 2011 The VT323 Project Authors (peter.hull@oikoi.com)
+- Great Vibes — Copyright 2012 The Great Vibes Project Authors (https://github.com/googlefonts/great-vibes)
+Downloaded from https://github.com/google/fonts.
 
 License: OFL-1.1
 PREAMBLE

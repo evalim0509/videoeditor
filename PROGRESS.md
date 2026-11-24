@@ -525,3 +525,66 @@ Legend: [x] done and verified on `test_footage/` · [ ] not started · **[ME]** 
   text (minimum selection box); undo/redo stacked (now side by side).
 - Tests: `tests/test_timeline.py` (anchoring, normalisation/never mid-word, ASS positions, effect
   switches), `tests/test_effects.py`.
+
+### Vlog elements, batch 1 — text & graphics (follow the references)
+- `autocut/elements.py` (stage `elements_ref`, CLI `autocut elements <refs>`): finds everything laid
+  *on top of* a reference. An overlay stays perfectly still while the video under it moves
+  (detected at 5 fps on the proxy); in static shots, text that *popped in* (new since 1.6 s ago,
+  sharp, outlined, text-shaped) is accepted too. Once found, an overlay is followed by comparing
+  its spot with how it looked (and with how the spot looked before it appeared), so it is tracked
+  through static shots and ends when it disappears.
+- Each text overlay → fill colour (the main colour of its still pixels with the strongest contrast
+  against its 2-px surroundings — background clutter never reaches the "is this text" threshold of
+  85; fill vs outline: the lighter/more colourful of two strongly contrasting candidates), font
+  class, animation in/out (frames just before it settles at 15 fps vs its final look: shifted best
+  match = slide, smaller match = pop, left half before right half = typewriter, same place but
+  weaker = fade) and timing. Measured on the sharper original.
+- Font class: k-NN over HOG descriptors of 32-px glyph tiles, trained at start-up on the bundled
+  fonts rendered clean and video-like (outlined, busy background, soft) through the same mask
+  extraction. ~85–100 % on unseen words for clean/serif/italic/handwritten/camcorder; the two
+  script fonts are sometimes confused with each other. Tried and rejected: hand-made glyph
+  features (~45 %), CLIP few-shot on whole words (~30 %, it encodes the words, not the font).
+- Roles (worked out at summary time, so rule changes don't need re-analysis): date stamp = same
+  small corner box ≥ 35 % of the time; captions = busiest low/top band with a centred line, ≥ 3
+  lines; intro = big/centred near the start; outro = in the last 12 s; chapter = centred (big, or
+  a small label in the middle like "airbnb tour!"); commentary = the rest, minus small lines that
+  belong to a title ("paris" + "preview") and player UI on screen from frame 0. Enabled when ≥ half
+  of the references have it (chapters ≥ 0.5/min, commentary ≥ 1/min). Fade from/to black from the
+  luma at the ends.
+- Stickers lifted from references ("lift it from the reference"): compact pop-in overlays → frames
+  from the original during the appearance; sticker = pixels that stay identical while the video
+  around moves and that differ from the moment before it popped in; largest solid shapes in the
+  box, holes filled, feathered → `data/library/stickers/learned/<ref>_<n>.png` (asset id
+  `learned:…`). Rejected: ragged cut-outs (solidity < 0.7), things that didn't pop in, < 6 % of the
+  frame, on screen > 10 s (logos). Same sticker used again (16×16 signature) → one file, several
+  uses. In edits they're placed where the reference put them, at expressive moments, in proportion
+  to how often each is used.
+- Applying (`autocut/titles.py`, called from `timeline.build_document`): intro title (your `title`
+  option, else a name you say ≥ 2× + "diaries", else "<month> vlog"); outro "thanks for watching" +
+  `fade_out` effect; chapter titles at scene changes named by CLIP zero-shot from the cached 1 fps
+  embeddings ("the café", "dinner", "the street"…); commentary lines by mood ("i can't", "10/10",
+  "the view tho") at expressive moments, shifted ±1.5–3 s if a title is there; date stamp per clip
+  from its creation time ("OCT 31 2026"). All are normal editable text items (kind
+  title/chapter/commentary/outro/stamp) with the reference's font, colour, size, position and
+  animation. Captions copy the reference's caption animation if it is a fade or pop (never
+  word-by-word — user preference).
+- Rendering: ASS `\fn` + `\i1` per item (fonts dir bundled), fade `\fad`, pop `\fscx/\t`, slide
+  `\move`, typewriter = one event per letter with the rest hidden by `\alpha&HFF&` (layout fixed);
+  `render_timeline(fades=…)` fades picture (and sound at the ends).
+- RenderOptions: `title`, `intro_title`, `chapter_titles`, `commentary_text`, `outro`, `date_stamp`,
+  `learned_stickers`, `text_font`, `text_animation` (None = like the references). App settings got an
+  "Effects & vlog elements" section (Like reference / On / Off for each, title text, title font and
+  animation). Editor: fonts served at `/fonts/…` (@font-face), Style sheet has Font and Animation
+  pickers + "fade out at the end", live animation preview, fade-in/out effects, timeline labels
+  (Title / Chapter / Comment / Outro / Date).
+- Verified: synthetic reference (`tests/synth_elements.py`, real footage underneath + PIL-composited
+  elements) → every element found with the right font/animation/colour, the pink bow lifted
+  cleanly and recognised as used twice. Paris reference: finds its real "paris preview" script
+  titles (fade) and captions; no stamp/commentary/stickers. Your footage: nothing enabled.
+  Edit with the synthetic style: "october vlog" fades in (italic serif), "i can't" types on
+  (handwritten), chapter slides in (script), the lifted bow appears where the reference put it,
+  orange camcorder date bottom-right, outro + fade to black. Analysis speed ≈ real time per
+  reference (cached afterwards). Tests: `tests/test_elements.py`.
+- Known limits: OCR isn't available offline, so the *words* of reference titles aren't read (the
+  style is copied, the text is suggested); place names for stamps aren't looked up (no offline
+  map); CLIP scene names can be off ("dessert" for dumplings) — edit them in the editor.

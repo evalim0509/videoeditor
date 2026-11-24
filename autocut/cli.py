@@ -331,6 +331,37 @@ def style(
 
 
 @app.command()
+def elements(
+    refs: List[Path] = typer.Argument(..., help="Reference videos."),
+    force: bool = typer.Option(False, help="Re-analyse even if cached."),
+) -> None:
+    """Find the vlog text & graphics in reference videos: intro/chapter/outro titles, commentary,
+    date stamp, captions (font, colour, animation) and stickers (lifted out as PNGs)."""
+    from .elements import classify_roles, explain as explain_el, measure_elements, summarize
+    from .ingest import ingest_paths
+
+    results = []
+    for r in ingest_paths(refs):
+        with console.status(f"looking for titles, stamps and stickers in {Path(r.path).name}…"):
+            m = measure_elements(r.hash, force=force)
+        results.append(m)
+        roles = classify_roles(m["texts"], m["duration"])
+        console.print(f"\n[bold]{Path(r.path).name}[/bold]")
+        for role, idx in roles.items():
+            for i in idx:
+                t = m["texts"][i]
+                console.print(f"  {role:10s} {t['t0']:6.1f}–{t['t1']:6.1f}s  at ({t['x']:.2f},{t['y']:.2f})  "
+                              f"font {t['font']}, {t['color']}, animates in: {t['anim_in']}")
+        for s in m["stickers"]:
+            console.print(f"  sticker    {s['asset']}  used {len(s['uses'])}×")
+        if m["fade_out"]:
+            console.print("  ends with a fade to black")
+    console.print()
+    for line in explain_el(summarize(results)) or ["No titles, stamps or stickers found."]:
+        console.print(f"  • {line}")
+
+
+@app.command()
 def parse(instruction: str = typer.Argument(..., help='e.g. "funny 60 second tiktok with captions"')) -> None:
     """Convert an instruction into a structured EditSpec (and show what wasn't understood)."""
     from .intent import parse as _parse

@@ -86,10 +86,13 @@ def render_timeline(clips: list[TimelineClip], out: Path, *, fps: float | None =
                     preview: bool = True, crf: int = 18, fontsdir: Path | None = None,
                     loudness: float = TARGET_LUFS, overlays: list[dict] | None = None,
                     sfx: list[dict] | None = None, flashes: list[tuple[float, float]] | None = None,
+                    fades: list[dict] | None = None,
                     progress: Callable[[str, float], None] | None = None) -> dict:
     """overlays: stickers [{path, t0, t1, x, y (centre, 0..1), w (fraction of width), rotation}]
     sfx: sound effects [{path, t, gain_db}] mixed in before loudness normalisation
-    flashes: [(t0, t1)] white flash frames on the output timeline"""
+    flashes: [(t0, t1)] white flash frames on the output timeline
+    fades: [{"t0", "t1", "kind": "in"|"out", "color": "black"|"white"}] fade the picture (and the
+           sound, for a fade-out at the very end / fade-in at the very start)"""
     if not clips:
         raise ValueError("Nothing to render: the timeline is empty.")
     out = Path(out)
@@ -236,9 +239,20 @@ def render_timeline(clips: list[TimelineClip], out: Path, *, fps: float | None =
             graph.append(f"[{cur}]subtitles='{esc(subtitles)}'" +
                          (f":fontsdir='{esc(fontsdir)}'" if fontsdir and fontsdir.exists() else "") + "[sub]")
             cur = "sub"
+        amap = "1:a:0"
+        afx = []
+        for k, f in enumerate(fades or []):
+            d = max(0.05, f["t1"] - f["t0"])
+            graph.append(f"[{cur}]fade=t={f['kind']}:st={f['t0']:.3f}:d={d:.3f}:color={f.get('color', 'black')}[fd{k}]")
+            cur = f"fd{k}"
+            if (f["kind"] == "out" and f["t1"] >= total - 0.05) or (f["kind"] == "in" and f["t0"] <= 0.05):
+                afx.append(f"afade=t={f['kind']}:st={f['t0']:.3f}:d={d:.3f}")
+        if afx:
+            graph.append("[1:a]" + ",".join(afx) + "[aout]")
+            amap = "[aout]"
         tmp_out = out.with_suffix(".part.mp4")
         run_ffmpeg(["-f", "concat", "-safe", "0", "-i", str(lst), "-i", str(loud), *extra_in,
-                    "-filter_complex", ";".join(graph), "-map", f"[{cur}]", "-map", "1:a:0",
+                    "-filter_complex", ";".join(graph), "-map", f"[{cur}]", "-map", amap,
                     "-c:v", "libx264", "-preset", "fast", "-crf", str(crf), "-pix_fmt", "yuv420p",
                     "-profile:v", "high", "-r", f"{fps}", "-fps_mode", "cfr",
                     "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
