@@ -28,12 +28,12 @@
 | 22 | Transitions (flash, fade, whip, zoom, glitch) | Follow | flash only |
 | 23 | Camera shake | Follow | yes |
 | 24 | Freeze frames | Follow | no |
-| 25 | Background music from your music folder | Follow | no |
-| 26 | Music ducking under speech | **Always** | no |
+| 25 | Background music from your music folder | Follow | **yes** (tempo-matched; 2 built-in beds until you add music) |
+| 26 | Music ducking under speech | **Always** | **yes** (~10 dB under your voice) |
 | 27 | Sound effects | Follow | yes |
-| 28 | Filler-word & silence removal | **Always** | no |
-| 29 | Voice clean-up (noise reduction) | **Always** | no (only used for transcription) |
-| 30 | Cover / thumbnail image | **Always** | no |
+| 28 | Filler-word & silence removal | **Always** | **yes** (pauses > 0.6 s and um/uh; laughs kept) |
+| 29 | Voice clean-up (noise reduction) | **Always** | **yes** |
+| 30 | Cover / thumbnail image | **Always** | **yes** |
 | 31 | Watermark / @handle | **Never** (can switch on later) | no |
 
 **Copying a reference's own graphics** (e.g. an aesthetic bow): **lift it from the reference** —

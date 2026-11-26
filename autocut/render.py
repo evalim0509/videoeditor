@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+import numpy as np
+
 from . import db
 from .config import get_settings
 from .ffmpeg import run_ffmpeg
@@ -41,6 +43,31 @@ class TimelineClip:
     end: float
     video_filters: list[str] | None = None   # extra filters after normalisation (crop, colour...)
     xfade_room: float | None = None          # silence available after `end` (computed if None)
+    speed: float = 1.0                       # 2.0 = twice as fast, 0.5 = slow motion
+    freeze: float = 0.0                      # seconds the last frame is held (sound: silence)
+    mute: bool = False                       # no original sound (montage, B-roll, timelapse)
+
+    def frames(self, fps: float) -> int:
+        return max(1, int(round(((self.end - self.start) / max(0.05, self.speed) + max(0.0, self.freeze)) * fps)))
+
+
+# Dialogue clean-up: rumble cut, adaptive FFT noise reduction (tracks the noise floor), gentle
+# compression so quiet and loud words sit closer together. Mild on purpose: voices stay natural.
+VOICE_CLEANUP = ("highpass=f=80,afftdn=nr=12:nf=-35:tn=1:tr=1,"
+                 "acompressor=threshold=-24dB:ratio=2:attack=15:release=200:makeup=1.5")
+
+
+def _atempo(speed: float) -> str:
+    """atempo chain for any speed (each stage 0.5–2.0)."""
+    parts, s = [], speed
+    while s > 2.0:
+        parts.append("atempo=2.0")
+        s /= 2.0
+    while s < 0.5:
+        parts.append("atempo=0.5")
+        s /= 0.5
+    parts.append(f"atempo={s:.4f}")
+    return ",".join(parts)
 
 
 def _even(x: float) -> int:
@@ -86,13 +113,22 @@ def render_timeline(clips: list[TimelineClip], out: Path, *, fps: float | None =
                     preview: bool = True, crf: int = 18, fontsdir: Path | None = None,
                     loudness: float = TARGET_LUFS, overlays: list[dict] | None = None,
                     sfx: list[dict] | None = None, flashes: list[tuple[float, float]] | None = None,
-                    fades: list[dict] | None = None,
+                    fades: list[dict] | None = None, music: list[dict] | None = None,
+                    voice_cleanup: bool = False, videos: list[dict] | None = None,
+                    look: list[str] | None = None, transitions: list[dict] | None = None,
                     progress: Callable[[str, float], None] | None = None) -> dict:
     """overlays: stickers [{path, t0, t1, x, y (centre, 0..1), w (fraction of width), rotation}]
     sfx: sound effects [{path, t, gain_db}] mixed in before loudness normalisation
     flashes: [(t0, t1)] white flash frames on the output timeline
     fades: [{"t0", "t1", "kind": "in"|"out", "color": "black"|"white"}] fade the picture (and the
-           sound, for a fade-out at the very end / fade-in at the very start)"""
+           sound, for a fade-out at the very end / fade-in at the very start)
+    music: [{"path", "t0", "t1", "seek", "gain_db", "duck"}] background music; with duck it drops
+           under the dialogue (sidechain compression keyed by the voice)
+    voice_cleanup: denoise / de-rumble / compress the dialogue before mixing
+    videos: [{"hash", "src", "t0", "t1", "x", "y", "w", "mode"}] video overlays from other footage
+           (mode "full" = B-roll cutaway over the picture, "pip" = small window), muted
+    look: extra filters applied to the whole picture (grain, vignette, glow, borders)
+    transitions: [{"t", "kind", "dur"}] at cuts: dip_black / dip_white / whip / glitch / zoom"""
     if not clips:
         raise ValueError("Nothing to render: the timeline is empty.")
     out = Path(out)
@@ -118,11 +154,15 @@ def render_timeline(clips: list[TimelineClip], out: Path, *, fps: float | None =
             src = Path(m["path"])
             meta = m["meta"]
             s = frame_snap(c.start, fps)
-            nf = max(1, int(round((c.end - c.start) * fps)))
+            nf = c.frames(fps)
             frames.append(nf)
             dur = nf / fps
             vf = normalize_video_filters(meta, fps=fps)
+            if abs(c.speed - 1.0) > 1e-3:
+                vf += [f"setpts=PTS/{c.speed:.4f}", f"fps={fps}"]
             vf += list(c.video_filters or [])
+            if c.freeze > 0:
+                vf += [f"tpad=stop_mode=clone:stop_duration={c.freeze:.3f}"]
             # fit into the output frame (scale + pad only if the clip's shape differs)
             vf += [f"scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos",
                    f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black", "setsar=1", "format=yuv420p"]
@@ -135,13 +175,16 @@ def render_timeline(clips: list[TimelineClip], out: Path, *, fps: float | None =
 
             # audio: clip + tail (for the crossfade into the next clip)
             room = c.xfade_room if c.xfade_room is not None else silence_after(c.hash, c.end)
-            xf = 0.0 if i == n - 1 else max(0.0, min(MAX_XFADE, room))
+            xf = 0.0 if i == n - 1 or c.freeze > 0 or c.mute or abs(c.speed - 1) > 1e-3 else max(0.0, min(MAX_XFADE, room))
             xfades.append(xf)
             a_out = work / f"a{i:03d}.wav"
-            if meta.get("has_audio"):
+            if meta.get("has_audio") and not c.mute:
+                af = AUDIO_SYNC_FILTER + ",aformat=channel_layouts=stereo"
+                if abs(c.speed - 1.0) > 1e-3:
+                    af += "," + _atempo(c.speed)
                 run_ffmpeg(["-ss", f"{s:.6f}", "-i", str(src), "-map", "0:a:0", "-vn",
-                            "-af", AUDIO_SYNC_FILTER + f",aformat=channel_layouts=stereo",
-                            "-ar", str(AUDIO_RATE), "-ac", "2", "-t", f"{dur + xf:.6f}",
+                            "-af", af, "-ar", str(AUDIO_RATE), "-ac", "2",
+                            "-t", f"{(c.end - c.start) / c.speed + xf:.6f}",
                             "-c:a", "pcm_s16le", str(a_out)])
             else:
                 run_ffmpeg(["-f", "lavfi", "-i", f"anullsrc=r={AUDIO_RATE}:cl=stereo",
@@ -172,6 +215,48 @@ def render_timeline(clips: list[TimelineClip], out: Path, *, fps: float | None =
                 prev = lab
             run_ffmpeg(inputs + ["-filter_complex", ";".join(graph), "-map", f"[{prev}]",
                                  "-c:a", "pcm_s16le", str(joined)])
+
+        total_len = sum(frames) / fps
+        if voice_cleanup:
+            prog("cleaning up the voice", 0.73)
+            clean = work / "audio_clean.wav"
+            run_ffmpeg(["-i", str(joined), "-af", VOICE_CLEANUP, "-c:a", "pcm_s16le", str(clean)])
+            joined = clean
+        # ---- background music, ducked under the voice
+        if music:
+            prog("adding music", 0.74)
+            mixed = work / "audio_music.wav"
+            ins, g = ["-i", str(joined)], []
+            keys = [k for k, m in enumerate(music) if m.get("duck", True)]
+            # the ducking is driven by the voice levelled to -20 LUFS, so the music dips by the same
+            # amount (~10-12 dB) whether you recorded loud or quiet
+            lv = measure_lufs(joined)
+            kgain = 0.0 if lv != lv or lv < -60 else float(np.clip(-20.0 - lv, -20, 30))
+            g.append(f"[0:a]asplit={1 + len(keys)}[dlg]" + "".join(f"[kr{k}]" for k in keys))
+            for k in keys:
+                g.append(f"[kr{k}]volume={kgain:.1f}dB[key{k}]")
+            outs = ["[dlg]"]
+            for k, m in enumerate(music):
+                ins += ["-stream_loop", "-1", "-ss", f"{max(0.0, m.get('seek', 0.0)):.3f}", "-i", str(m["path"])]
+                t0, t1 = max(0.0, m["t0"]), min(total_len, m["t1"])
+                d = max(0.1, t1 - t0)
+                fd = min(1.5, d / 4)
+                ms = int(round(t0 * 1000))
+                chain = (f"[{k + 1}:a]aformat=channel_layouts=stereo,aresample={AUDIO_RATE},atrim=0:{d:.3f},"
+                         f"asetpts=PTS-STARTPTS,volume={m.get('gain_db', -16):.1f}dB,"
+                         f"afade=t=in:d={fd:.2f},afade=t=out:st={d - fd:.3f}:d={fd:.2f},adelay={ms}|{ms},apad")
+                if k in keys:
+                    g.append(chain + f"[mu{k}]")
+                    g.append(f"[mu{k}][key{k}]sidechaincompress=threshold=0.015:ratio=6:attack=20:release=500:"
+                             f"knee=3:makeup=1:level_sc=3[md{k}]")
+                    outs.append(f"[md{k}]")
+                else:
+                    g.append(chain + f"[md{k}]")
+                    outs.append(f"[md{k}]")
+            g.append("".join(outs) + f"amix=inputs={len(outs)}:normalize=0:duration=first[m]")
+            run_ffmpeg(ins + ["-filter_complex", ";".join(g), "-map", "[m]", "-t", f"{total_len:.6f}",
+                              "-c:a", "pcm_s16le", str(mixed)])
+            joined = mixed
 
         # ---- sound effects on top of the dialogue
         if sfx:
@@ -223,6 +308,48 @@ def render_timeline(clips: list[TimelineClip], out: Path, *, fps: float | None =
             graph.append(f"[{cur}]drawbox=x=0:y=0:w=iw:h=ih:color=white@0.8:t=fill:"
                          f"enable='between(t,{a:.3f},{b:.3f})'[fl{k}]")
             cur = f"fl{k}"
+        for k, tr in enumerate(transitions or []):
+            c, d = tr["t"], max(0.08, tr.get("dur", 0.4))
+            a, b = max(0.0, c - d / 2), c + d / 2
+            kind = tr["kind"]
+            if kind in ("dip_black", "dip_white"):
+                col = "black" if kind == "dip_black" else "white"
+                # brightness dip: fade a solid colour in and out over the cut
+                graph.append(f"color={col}:s={W}x{H}:r={fps}:d={d:.3f},format=rgba,"
+                             f"fade=t=in:st=0:d={d / 2:.3f}:alpha=1,fade=t=out:st={d / 2:.3f}:d={d / 2:.3f}:alpha=1,"
+                             f"setpts=PTS+{a:.3f}/TB[tc{k}]")
+                graph.append(f"[{cur}][tc{k}]overlay=eof_action=pass[tr{k}]")
+            elif kind == "whip":
+                graph.append(f"[{cur}]avgblur=sizeX={max(8, W // 30)}:sizeY=1:enable='between(t,{a:.3f},{b:.3f})'[tr{k}]")
+            elif kind == "glitch":
+                graph.append(f"[{cur}]rgbashift=rh=-{max(4, W // 120)}:bh={max(4, W // 120)}:enable='between(t,{a:.3f},{b:.3f})',"
+                             f"noise=alls=40:allf=t:enable='between(t,{a:.3f},{b:.3f})'[tr{k}]")
+            elif kind == "zoom":
+                graph.append(f"[{cur}]gblur=sigma=6:enable='between(t,{a:.3f},{b:.3f})'[tr{k}]")
+            else:
+                continue
+            cur = f"tr{k}"
+        vid_base = 2 + len(overlays or [])
+        for k, v in enumerate(videos or []):
+            idx = vid_base + k
+            vm = db.get_media(v["hash"])
+            vd = max(0.1, v["t1"] - v["t0"])
+            extra_vids = ["-ss", f"{max(0.0, v['src']):.3f}", "-t", f"{vd:.3f}", "-i", str(vm["path"])]
+            v["_args"] = extra_vids
+            norm = ",".join(normalize_video_filters(vm["meta"], fps=fps))
+            if v.get("mode", "full") == "full":
+                prep = (f"[{idx}:v]{norm},scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1")
+                pos = "x=0:y=0"
+            else:
+                pw = _even(max(32, v.get("w", 0.33) * W))
+                prep = (f"[{idx}:v]{norm},scale={pw}:-2,setsar=1,pad=iw+8:ih+8:4:4:color=white")
+                pos = f"x={v.get('x', 0.75) * W:.1f}-overlay_w/2:y={v.get('y', 0.3) * H:.1f}-overlay_h/2"
+            graph.append(prep + f",setpts=PTS-STARTPTS+{v['t0']:.3f}/TB[vv{k}]")
+            graph.append(f"[{cur}][vv{k}]overlay={pos}:eof_action=pass:enable='between(t,{v['t0']:.3f},{v['t1']:.3f})'[vo{k}]")
+            cur = f"vo{k}"
+        if look:
+            graph.append(f"[{cur}]" + ",".join(look) + "[lk]")
+            cur = "lk"
         for k, o in enumerate(overlays or []):
             idx = 2 + k
             extra_in += ["-loop", "1", "-i", str(o["path"])]
@@ -250,6 +377,8 @@ def render_timeline(clips: list[TimelineClip], out: Path, *, fps: float | None =
         if afx:
             graph.append("[1:a]" + ",".join(afx) + "[aout]")
             amap = "[aout]"
+        for v in videos or []:
+            extra_in += v.pop("_args")
         tmp_out = out.with_suffix(".part.mp4")
         run_ffmpeg(["-f", "concat", "-safe", "0", "-i", str(lst), "-i", str(loud), *extra_in,
                     "-filter_complex", ";".join(graph), "-map", f"[{cur}]", "-map", amap,

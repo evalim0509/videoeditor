@@ -410,21 +410,26 @@ def create_app() -> FastAPI:
     @app.get("/api/library", dependencies=user)
     def library():
         from ..library import list_sfx, list_stickers
+        from ..music import list_music
 
         sfx = [{k: v for k, v in it.items() if k != "path"} | {"url": f"/api/library/file?kind=sfx&id={it['id']}"}
                for it in list_sfx()]
         st = [{k: v for k, v in it.items() if k != "path"} | {"url": f"/api/library/file?kind=stickers&id={it['id']}"}
               for it in list_stickers()]
-        return {"sfx": sfx, "stickers": st}
+        mu = [{k: v for k, v in it.items() if k != "path"} | {"url": f"/api/library/file?kind=music&id={it['id']}"}
+              for it in list_music()]
+        return {"sfx": sfx, "stickers": st, "music": mu}
 
     @app.get("/api/library/file", dependencies=user)
     def library_file(kind: str, id: str):
         from ..library import resolve
+        from ..music import resolve as resolve_music
 
-        if kind not in ("sfx", "stickers"):
-            raise HTTPException(400, "kind must be sfx or stickers")
+        if kind not in ("sfx", "stickers", "music"):
+            raise HTTPException(400, "kind must be sfx, stickers or music")
         try:
-            return FileResponse(resolve(id, kind), headers={"Cache-Control": "private, max-age=86400"})
+            path = resolve_music(id) if kind == "music" else resolve(id, kind)
+            return FileResponse(path, headers={"Cache-Control": "private, max-age=86400"})
         except FileNotFoundError:
             raise HTTPException(404, "Not found.")
 
@@ -433,16 +438,17 @@ def create_app() -> FastAPI:
         from ..library import AUDIO_EXTS, IMAGE_EXTS, user_dir
         from .uploads import safe_name
 
-        if kind not in ("sfx", "stickers"):
-            raise HTTPException(400, "kind must be sfx or stickers")
+        if kind not in ("sfx", "stickers", "music"):
+            raise HTTPException(400, "kind must be sfx, stickers or music")
         name = safe_name(file.filename or "file")
-        ok = AUDIO_EXTS if kind == "sfx" else IMAGE_EXTS
+        ok = AUDIO_EXTS if kind in ("sfx", "music") else IMAGE_EXTS
         if Path(name).suffix.lower() not in ok:
             raise HTTPException(415, f"Use one of: {', '.join(sorted(ok))}")
         dest = user_dir(kind) / name
         data = await file.read()
-        if len(data) > 20 * 1024 * 1024:
-            raise HTTPException(413, "File too large (20 MB max).")
+        limit = 60 if kind == "music" else 20
+        if len(data) > limit * 1024 * 1024:
+            raise HTTPException(413, f"File too large ({limit} MB max).")
         dest.write_bytes(data)
         return {"id": f"user:{dest.name}"}
 
@@ -526,6 +532,20 @@ def create_app() -> FastAPI:
         return FileResponse(path, media_type="video/mp4",
                             filename=name if download else None,
                             content_disposition_type="attachment" if download else "inline")
+
+    @app.get("/api/projects/{pid}/edits/{eid}/cover", dependencies=user)
+    def edit_cover(pid: str, eid: str, download: int = 0, v: str = ""):
+        p = _project_or_404(pid)
+        e = P.find_edit(p, eid)
+        if not e or e.get("status") != "done":
+            raise HTTPException(404, "Not ready yet.")
+        path = Path(e["video"]).with_name(Path(e["video"]).stem + ".cover.jpg")
+        if not path.exists():
+            raise HTTPException(404, "No cover yet.")
+        name = f"{p['name']}_{eid}_cover.jpg".replace(" ", "_")
+        return FileResponse(path, media_type="image/jpeg", filename=name if download else None,
+                            content_disposition_type="attachment" if download else "inline",
+                            headers={"Cache-Control": "no-cache"})
 
     @app.get("/api/projects/{pid}/edits/{eid}/export", dependencies=user)
     def export_edit(pid: str, eid: str, format: str = "zip"):

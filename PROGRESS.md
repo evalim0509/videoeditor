@@ -588,3 +588,39 @@ Legend: [x] done and verified on `test_footage/` · [ ] not started · **[ME]** 
 - Known limits: OCR isn't available offline, so the *words* of reference titles aren't read (the
   style is copied, the text is suggested); place names for stamps aren't looked up (no offline
   map); CLIP scene names can be off ("dessert" for dumplings) — edit them in the editor.
+
+### Vlog elements, batch 2 — sound & cover
+- Voice clean-up (always, `voice_cleanup`): dialogue → `highpass 80 Hz, afftdn nr=12 (adaptive noise
+  floor + residual tracking), acompressor 2:1` before music/effects/loudness. Measured: hiss in pauses
+  −12 dB or more; voice unchanged. (Fixed-floor afftdn didn't adapt; non-adaptive tracking left the
+  pauses noisy; anlmdn is 8× slower.)
+- Pause & filler removal (always, `remove_pauses`, `max_pause` 0.6 s): `autocut/tighten.py` splits
+  speech clips at pauses > 0.6 s and around um/uh/erm…, keeping 0.15 s after the last word and 0.10 s
+  before the next (cuts always in word gaps). Gaps with laughter are kept. Clips without speech, muted
+  or speed-changed clips are untouched. The first piece keeps the clip id (anchored items stay). The
+  pipeline re-selects with a longer target when tightening would undershoot the requested length
+  (45 s request → 46.5 s edit).
+- Background music (`music`: None = when the references have music, i.e. music share ≥ 30 %):
+  `autocut/music.py` — your tracks in `data/library/music/` (or uploaded in the app, 60 MB max) +
+  two built-in beds synthesised with FFmpeg (90 and 118 BPM chord/kick/hat loops) so it works out of
+  the box. Tempo/first strong beat measured with librosa once per file (SQLite cache, stage
+  `music`); the track closest to the references' tempo is used (half/double time counts), starting
+  on a strong beat, looped to length, faded in/out. Stored as `doc["music"]` (asset, t0, t1, seek,
+  gain, duck) — editable.
+- Ducking (always, `music_duck`): `sidechaincompress` keyed by the dialogue levelled to −20 LUFS
+  first, so the music dips by a consistent ~8–12 dB regardless of how loud you recorded.
+- Cover image (always): `autocut/cover.py` picks the frame with a whole, centred, confidently detected
+  face at an energetic moment (head inside the frame, not at an edge), crops it like the edit and
+  writes the intro title in the same font/colour with a soft shadow and bottom gradient →
+  `<edit>.cover.jpg`. Stored as `doc["cover"]` (clip, offset, text, style). Shown as the video poster
+  on the edit card, with a "Cover image" download.
+- Renderer gained: per-clip `speed` (setpts + atempo), `freeze` (tpad clone, silent), `mute`;
+  `transitions` (dip to black/white, whip, glitch, zoom blur), `videos` (B-roll / picture-in-picture
+  overlays), `look` (picture filters) — used by batches 3–4.
+- Titles: chapter rates count a title repeated within 10 s once (the Paris "paris preview" montage);
+  scene names are only used when CLIP is reasonably sure (margin ≥ 0.01) — no more "the museum" for a
+  restaurant with a painted ceiling. Project name is the default title for the intro and cover.
+- App settings → "Sound": clean up my voice, cut ums & pauses (+ longest pause kept), background music
+  (like reference / on / off), music volume, lower music while I talk.
+- Tests: `tests/test_sound.py` (pause/filler cuts never mid-word and keep laughs, ducking depth
+  measured in the music's low band, clean-up lowers hiss, tempo picking incl. half time).

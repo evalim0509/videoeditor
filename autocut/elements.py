@@ -681,7 +681,15 @@ def summarize(refs: list[dict]) -> dict:
         if not items:
             out[role] = {"share": 0.0, "per_minute": 0.0}
             continue
-        out[role] = {"share": round(share, 2), "per_minute": round(len(items) / minutes, 2), **_style_of(items, role)}
+        count = len(items)
+        if role == "chapter":   # the same title shown again over a few shots is one chapter
+            count = 0
+            for r, ro in zip(refs, roles):
+                last = -99.0
+                for t0 in sorted(r["texts"][i]["t0"] for i in ro.get(role, [])):
+                    count += t0 - last > 10.0
+                    last = t0
+        out[role] = {"share": round(share, 2), "per_minute": round(count / minutes, 2), **_style_of(items, role)}
     out["fade_out"] = round(sum(1 for r in refs if r.get("fade_out")) / len(refs), 2)
     out["fade_in"] = round(sum(1 for r in refs if r.get("fade_in")) / len(refs), 2)
     st = []

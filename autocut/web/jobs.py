@@ -135,8 +135,12 @@ def _run_edit(j: dict, prog) -> None:
         raise ValueError("Add some footage first (and wait until it's prepared).")
     _set_edit(pid, eid, status="running", error=None)
     out_dir = P.project_dir(pid) / "edits" / eid
+    base = dict(p.get("options") or {})
+    # the project's name is a good title for the intro / cover unless you set one
+    if not base.get("title") and p.get("name") and not p["name"].lower().startswith(("untitled", "new project", "project")):
+        base["title"] = p["name"]
     res = run(footage, e["instruction"], style_name=p.get("style"), out_dir=out_dir, name="edit",
-              base_options=p.get("options"), progress=prog)
+              base_options=base, progress=prog)
     first = res["outputs"][0]
     _set_edit(pid, eid, status="done", summary=res["summary"], warnings=res["warnings"],
               spec=res["spec"], selection=first["selection"], video=first["video"],

@@ -178,6 +178,10 @@ def text_items(doc: dict, profile, opts: RenderOptions, fa: Callable, clip_start
         cands, prev = [], None
         for i, c in enumerate(clips):
             label, sure = scene_label(c["hash"], c["start"], c["end"])
+            new_file = prev is not None and c["hash"] != prev[1]
+            if sure < (0.004 if new_file else 0.01):   # not sure what the place is: no chapter here
+                prev = (prev[0] if prev else "", c["hash"], c["end"])
+                continue
             new_place = prev is None or label != prev[0] or c["hash"] != prev[1] or abs(c["start"] - prev[2]) > 60
             if i > 0 and new_place and label:
                 cands.append((sure + (0.5 if c["hash"] != prev[1] else 0.0), c, label))

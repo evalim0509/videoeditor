@@ -43,6 +43,14 @@ class RenderOptions(BaseModel):
     learned_stickers: Optional[bool] = None      # stickers lifted out of the references
     text_font: Optional[str] = None              # font for titles: sans|serif|serif_italic|script|formal_script|handwritten|pixel
     text_animation: Optional[str] = None         # none|fade|pop|slide|typewriter
+    # sound (user preferences: clean-up, pause removal and ducking always on; music follows refs)
+    voice_cleanup: bool = True                   # noise reduction / de-rumble / gentle compression
+    remove_pauses: bool = True                   # cut "um"/"uh" and pauses longer than max_pause
+    max_pause: float = 0.6
+    music: Optional[bool] = None                 # None = when the references have music
+    music_track: Optional[str] = None            # asset id; None = best tempo match
+    music_volume: float = -16.0                  # dB under the dialogue before ducking
+    music_duck: bool = True
 
     @classmethod
     def from_spec(cls, spec: EditSpec, base: "RenderOptions | None" = None) -> "RenderOptions":
@@ -51,6 +59,8 @@ class RenderOptions(BaseModel):
             o.aspect = spec.aspect_ratio
         if spec.captions is not None:
             o.captions = spec.captions
+        if spec.music is not None:
+            o.music = spec.music
         for k, v in (spec.options or {}).items():   # style wishes from the instruction text
             if k in cls.model_fields:
                 setattr(o, k, v)

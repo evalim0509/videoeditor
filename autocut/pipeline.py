@@ -94,6 +94,17 @@ def run(footage: list[Path], instruction: str, *, refs: list[Path] | None = None
         opts = RenderOptions.from_spec(spec, base=RenderOptions(**base_options) if base_options else None)
         for k, val in (option_overrides or {}).items():
             setattr(opts, k, val)
+        # cutting pauses / "um"s shortens the edit: choose a little more so it still hits the length
+        if opts.remove_pauses and spec.target_duration and sel.get("clips"):
+            from .tighten import tighten
+
+            raw = sum(c["end"] - c["start"] for c in sel["clips"])
+            tight = sum(c["end"] - c["start"] for c in tighten(sel["clips"], max_pause=opts.max_pause))
+            if raw > 0 and tight < spec.target_duration * (1 - spec.duration_tolerance / 2):
+                bigger = spec.model_copy(update={"target_duration": min(spec.target_duration * 1.4,
+                                                                        spec.target_duration * raw / max(tight, 1e-3))})
+                sel = select_clips(hashes, bigger, style=profile, avoid=used or None)
+                sel["spec"] = spec.model_dump()
         sel["options"] = opts.model_dump()
         sel["style"] = profile.name if profile else None
         sel["instruction"] = instruction

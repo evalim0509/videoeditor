@@ -42,7 +42,10 @@ def _id(prefix: str) -> str:
 
 
 def clip_frames(c: dict, fps: float) -> int:
-    return max(1, int(round((c["end"] - c["start"]) * fps)))
+    """Output frames of a clip (same rounding as the renderer): speed changes and freeze frames
+    change its length on the timeline."""
+    sp = max(0.05, float(c.get("speed", 1.0) or 1.0))
+    return max(1, int(round(((c["end"] - c["start"]) / sp + max(0.0, float(c.get("freeze", 0.0) or 0.0))) * fps)))
 
 
 def clip_starts(doc: dict) -> dict[str, float]:
@@ -67,7 +70,8 @@ def resolve_time(doc: dict, item: dict, starts: dict | None = None) -> tuple[flo
     if clip is None:
         return None
     cdur = clip_frames(clip, doc["canvas"]["fps"]) / doc["canvas"]["fps"]
-    off = (item["src"] - clip["start"]) if "src" in item else item.get("offset", 0.0)
+    off = ((item["src"] - clip["start"]) / max(0.05, float(clip.get("speed", 1.0) or 1.0))) if "src" in item \
+        else item.get("offset", 0.0)
     dur = item.get("dur", 0.0)
     if off >= cdur - 0.02 or off + max(dur, 0.01) <= 0:
         return None
@@ -270,6 +274,29 @@ def effect_items(doc: dict, selection: dict, profile: StyleProfile | None, opts:
     return out
 
 
+def music_items(doc: dict, profile: StyleProfile | None, opts: RenderOptions) -> list[dict]:
+    """Background music under the whole edit when the references have music (or you ask for it),
+    tempo-matched to the references; ducked under your voice."""
+    from . import music
+
+    want = opts.music if opts.music is not None else bool(profile and profile.music_share >= 0.3)
+    if not want:
+        return []
+    try:
+        if opts.music_track:
+            info = {**music.analyse(music.resolve(opts.music_track)), "id": opts.music_track}
+        else:
+            info = music.pick(profile.tempo if profile else None)
+    except Exception as e:  # no usable track: the edit still renders, without music
+        print(f"[autocut] music skipped: {e}")
+        return []
+    if not info:
+        return []
+    return [{"id": _id("m"), "asset": info["id"], "t0": 0.0, "t1": round(total_duration(doc), 3),
+             "seek": info.get("first_beat", 0.0), "gain_db": opts.music_volume, "duck": opts.music_duck,
+             "tempo": info.get("tempo"), "auto": True, "edited": False}]
+
+
 def build_document(selection: dict, spec: EditSpec | None = None, profile: StyleProfile | None = None,
                    options: RenderOptions | None = None, keep: dict | None = None) -> dict:
     """Timeline for an auto-edit. `keep`: an existing document whose items you added/edited are kept."""
@@ -279,7 +306,15 @@ def build_document(selection: dict, spec: EditSpec | None = None, profile: Style
            "clips": [{"id": c.get("id") or _id("c"), "hash": c["hash"], "start": round(c["start"], 3),
                       "end": round(c["end"], 3), "text": c.get("text", ""), "reason": c.get("reason", "")}
                      for c in selection["clips"]],
-           "texts": [], "stickers": [], "sounds": [], "effects": []}
+           "texts": [], "stickers": [], "sounds": [], "effects": [], "music": []}
+    for src, dst in zip(selection["clips"], doc["clips"]):
+        for k in ("speed", "freeze", "mute", "transition", "montage"):
+            if k in src:
+                dst[k] = src[k]
+    if opts.remove_pauses:   # cut "um"s and long pauses out of speech (never mid-word)
+        from .tighten import tighten
+
+        doc["clips"] = tighten(doc["clips"], max_pause=opts.max_pause)
     doc["canvas"] = _canvas(selection, opts)
     captions = opts.captions if opts.captions is not None else bool(profile and profile.captions_present)
     if captions:
@@ -301,7 +336,15 @@ def build_document(selection: dict, spec: EditSpec | None = None, profile: Style
     clip_len = lambda c: clip_frames(c, fps) / fps  # noqa: E731
     doc["texts"] += titles.text_items(doc, profile, opts, fa, clip_starts(doc), clip_len)
     doc["effects"] += titles.fade_items(doc, profile, opts, clip_len)
+    doc["music"] = music_items(doc, profile, opts)
+    from .cover import choose
+
+    doc["cover"] = choose(doc)
     if keep:
+        if (keep.get("cover") or {}).get("edited"):
+            doc["cover"] = keep["cover"]
+        if any(m.get("edited") or not m.get("auto") for m in keep.get("music", [])):
+            doc["music"] = keep["music"]
         ids = {c["id"] for c in doc["clips"]}
         for tr in TRACKS:
             mine = [it for it in keep.get(tr, []) if (it.get("edited") or not it.get("auto")) and it.get("clip") in ids]
@@ -335,11 +378,27 @@ def normalize(doc: dict) -> dict:
             e = fa.safe_after(e, fa.duration)
         if e - s < 0.3:
             continue
-        clips.append({**c, "id": c.get("id") or _id("c"), "start": round(s, 3), "end": round(e, 3)})
+        cl = {**c, "id": c.get("id") or _id("c"), "start": round(s, 3), "end": round(e, 3)}
+        if "speed" in cl:
+            cl["speed"] = float(np.clip(float(cl["speed"] or 1.0), 0.1, 8.0))
+        if "freeze" in cl:
+            cl["freeze"] = float(np.clip(float(cl["freeze"] or 0.0), 0.0, 5.0))
+        clips.append(cl)
     doc["clips"] = clips
     if clips:  # the shape may have changed in the editor's settings
         doc["canvas"] = _canvas({"clips": clips}, opts)
     ids = {c["id"] for c in clips}
+    T = total_duration(doc) if clips else 0.0
+    mus = []
+    for m in doc.get("music", []) or []:
+        m.setdefault("id", _id("m"))
+        m["t0"] = float(np.clip(float(m.get("t0", 0.0)), 0.0, max(0.0, T - 0.5)))
+        m["t1"] = float(np.clip(float(m.get("t1", T)), m["t0"] + 0.5, max(m["t0"] + 0.5, T)))
+        m["gain_db"] = float(np.clip(float(m.get("gain_db", -16.0)), -40.0, 0.0))
+        mus.append(m)
+    doc["music"] = mus
+    if doc.get("cover") and doc["cover"].get("clip") not in ids:
+        doc["cover"] = None
     for tr in TRACKS:
         items = []
         for it in doc.get(tr, []):
@@ -444,6 +503,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     return len(events)
 
 
+def render_extras(doc: dict, starts: dict, W: int, H: int) -> dict:
+    """Transitions at cuts, video overlays (B-roll / picture-in-picture) and the picture look."""
+    return {}
+
+
 def render_document(doc: dict, out: Path, *, profile: StyleProfile | None = None, preview: bool = True,
                     progress: Callable[[str, float], None] | None = None) -> dict:
     import shutil
@@ -477,14 +541,15 @@ def render_document(doc: dict, out: Path, *, profile: StyleProfile | None = None
             zooms = [e for e in doc["effects"] if e["clip"] == c["id"] and e["kind"] == "zoom"]
             shakes = [e for e in doc["effects"] if e["clip"] == c["id"] and e["kind"] == "shake"]
             cuts = {c["start"], c["end"]}
-            for e in zooms + shakes:
-                for t in (c["start"] + e["offset"], c["start"] + e["offset"] + e["dur"]):
+            sp = max(0.05, float(c.get("speed", 1.0) or 1.0))
+            for e in zooms + shakes:   # effect offsets are output time; the clip may be sped up
+                for t in (c["start"] + e["offset"] * sp, c["start"] + (e["offset"] + e["dur"]) * sp):
                     if c["start"] + 0.1 < t < c["end"] - 0.1:
                         cuts.add(round(round(t * fps) / fps, 4))
             bounds = sorted(cuts)
             for k in range(len(bounds) - 1):
                 a, b = bounds[k], bounds[k + 1]
-                mid = (a + b) / 2 - c["start"]
+                mid = ((a + b) / 2 - c["start"]) / sp
                 zoom = next((e.get("scale", 1.15) for e in zooms if e["offset"] <= mid < e["offset"] + e["dur"]), 1.0)
                 shake = any(e["offset"] <= mid < e["offset"] + e["dur"] for e in shakes)
                 seg = Segment(c["hash"], a, b, 0, zoom=zoom)
@@ -497,8 +562,11 @@ def render_document(doc: dict, out: Path, *, profile: StyleProfile | None = None
                     vf.append("crop=iw*0.94:ih*0.94:'(iw-ow)/2+(iw-ow)/2*sin(t*47)':'(ih-oh)/2+(ih-oh)/2*cos(t*39)'")
                 if c["hash"] in luts:
                     vf.append(f"lut3d=file='{_ffpath(luts[c['hash']])}':interp=tetrahedral")
+                last = k == len(bounds) - 2
                 tclips.append(TimelineClip(c["hash"], a, b, video_filters=vf,
-                                           xfade_room=0.0 if k < len(bounds) - 2 else None))
+                                           xfade_room=0.0 if not last else None, speed=sp,
+                                           freeze=float(c.get("freeze", 0.0) or 0.0) if last else 0.0,
+                                           mute=bool(c.get("mute"))))
         subs = work / "texts.ass"
         n_text = write_ass(doc, subs)
         overlays = []
@@ -523,10 +591,29 @@ def render_document(doc: dict, out: Path, *, profile: StyleProfile | None = None
                     flashes.append(span)
                 else:
                     fades.append({"t0": span[0], "t1": span[1], "kind": it["kind"][5:], "color": it.get("color", "black")})
+        from . import music as music_lib
+
+        tracks = []
+        for m in doc.get("music", []):
+            try:
+                tracks.append({"path": music_lib.resolve(m["asset"]), "t0": m["t0"], "t1": m["t1"],
+                               "seek": m.get("seek", 0.0), "gain_db": m.get("gain_db", -16.0),
+                               "duck": m.get("duck", True)})
+            except FileNotFoundError:
+                pass
+        extra = render_extras(doc, starts, W, H)
         info = render_timeline(tclips, out, fps=fps, size=(W, H), subtitles=subs if n_text else None,
+                               music=tracks, voice_cleanup=opts.voice_cleanup, **extra,
                                preview=preview, fontsdir=ASSETS_DIR / "fonts", loudness=opts.loudness_lufs,
                                overlays=overlays, sfx=sfx, flashes=flashes, fades=fades, progress=progress)
-        info.update({"texts": n_text, "stickers": len(overlays), "sounds": len(sfx), "flashes": len(flashes),
+        from .cover import render as render_cover
+
+        try:
+            cov = render_cover(doc, Path(out).with_name(Path(out).stem + ".cover.jpg"))
+            info["cover"] = str(cov) if cov else None
+        except Exception as e:  # a cover problem never fails the render
+            print(f"[autocut] cover skipped: {e}")
+        info.update({"music": len(tracks), "texts": n_text, "stickers": len(overlays), "sounds": len(sfx), "flashes": len(flashes),
                      "zooms": sum(1 for e in doc["effects"] if e["kind"] == "zoom"),
                      "shakes": sum(1 for e in doc["effects"] if e["kind"] == "shake")})
         return info

@@ -216,6 +216,13 @@ const SETTINGS = [
   { key: "color_match", label: "Match colours to the reference", hint: "Off keeps your original colours", type: "toggle" },
   { key: "face_follow", label: "Keep faces framed when cropping", type: "toggle" },
   { key: "loudness_lufs", label: "Volume level", type: "seg", options: [[-14, "Social media"], [-16, "Podcast"], [-23, "TV"]] },
+  { heading: "Sound" },
+  { key: "voice_cleanup", label: "Clean up my voice", hint: "Less background noise and rumble, steadier volume", type: "toggle" },
+  { key: "remove_pauses", label: "Cut out “um”s and long pauses", hint: "Cuts always fall between words", type: "toggle" },
+  { key: "max_pause", label: "Longest pause kept", type: "range", min: 0.3, max: 2, step: 0.1, fmt: (v) => `${(+v).toFixed(1)} s` },
+  { key: "music", label: "Background music", type: "seg", options: [[null, "Like reference"], [true, "On"], [false, "Off"]] },
+  { key: "music_volume", label: "Music volume", type: "range", min: -30, max: -6, step: 1, fmt: (v) => `${v} dB` },
+  { key: "music_duck", label: "Lower the music while I talk", type: "toggle" },
   { heading: "Effects & vlog elements", hint: "“Like reference” copies what your reference videos do." },
   { key: "sound_effects", label: "Sound effects", type: "seg", options: [[null, "Like reference"], [true, "On"], [false, "Off"]] },
   { key: "stickers", label: "Stickers", type: "seg", options: [[null, "Like reference"], [true, "On"], [false, "Off"]] },
@@ -380,12 +387,13 @@ function editCard(p, e) {
   if (e.status === "done") {
     const v = e.rendered || e.finished || 0;
     return `<div class="edit card" style="box-shadow:none;border:1px solid var(--line)">${head}
-      <video controls playsinline preload="metadata" src="${base}?quality=preview&v=${v}"></video>
+      <video controls playsinline preload="metadata" poster="/api/projects/${p.id}/edits/${e.id}/cover?v=${v}" src="${base}?quality=preview&v=${v}"></video>
       ${(e.warnings || []).map((w) => `<div class="warn">⚠ ${esc(w)}</div>`).join("")}
       <div class="actions">
         <a class="btn small-btn" href="${base}?quality=full&download=1" download>Download</a>
         <a class="btn small-btn primary" href="#/p/${p.id}/edit/${e.id}">Edit</a>
         <a class="btn small-btn" href="#/p/${p.id}/review/${e.id}">Quick review</a>
+        <a class="btn small-btn" href="/api/projects/${p.id}/edits/${e.id}/cover?download=1" download>Cover image</a>
         <button class="btn small-btn" data-export="${e.id}">Export for editing apps</button>
       </div>
       <p class="small muted" style="margin:8px 0 0">iPhone: after downloading, open it from Files → Share → Save Video to put it in Photos.</p></div>`;
