@@ -277,6 +277,22 @@ def effect_items(doc: dict, selection: dict, profile: StyleProfile | None, opts:
     return out
 
 
+def picture_look(profile: StyleProfile | None, opts: RenderOptions) -> dict:
+    """Bars / border / vignette / grain like the references, with your switches on top."""
+    from .look import default_look
+
+    lk = default_look(profile.look if profile else None)
+    for key, opt, on_value in (("bars", opts.look_bars, True), ("vignette", opts.look_vignette, 0.6),
+                               ("grain", opts.look_grain, 0.5), ("glow", opts.look_glow, 0.5),
+                               ("leaks", opts.look_leaks, True)):
+        if opt is not None:
+            lk[key] = (lk[key] or on_value) if opt else (False if key in ("bars", "leaks") else 0.0)
+    if opts.look_border is not None:
+        lk["border"] = (lk["border"] or {"color": "#FFFFFF", "size": 0.03}) if opts.look_border else None
+    lk["edited"] = False
+    return lk
+
+
 def music_items(doc: dict, profile: StyleProfile | None, opts: RenderOptions) -> list[dict]:
     """Background music under the whole edit when the references have music (or you ask for it),
     tempo-matched to the references; ducked under your voice."""
@@ -349,9 +365,12 @@ def build_document(selection: dict, spec: EditSpec | None = None, profile: Style
     from .cover import choose
 
     doc["cover"] = choose(doc)
+    doc["look"] = picture_look(profile, opts)
     if keep:
         if (keep.get("cover") or {}).get("edited"):
             doc["cover"] = keep["cover"]
+        if (keep.get("look") or {}).get("edited"):
+            doc["look"] = keep["look"]
         if any(m.get("edited") or not m.get("auto") for m in keep.get("music", [])):
             doc["music"] = keep["music"]
         ids = {c["id"] for c in doc["clips"]}
@@ -524,7 +543,9 @@ def render_extras(doc: dict, starts: dict, W: int, H: int) -> dict:
             videos.append({"hash": v["hash"], "src": float(v.get("from", 0.0)), "t0": span[0], "t1": span[1],
                            "mode": v.get("mode", "full"), "x": v.get("x", 0.75), "y": v.get("y", 0.3),
                            "w": v.get("w", 0.33)})
-    look = look_filters(doc, W, H) if "look_filters" in globals() else []
+    from .look import filters as look_filters
+
+    look = look_filters(doc.get("look"), W, H)
     return {"transitions": trans, "videos": videos, "look": look}
 
 

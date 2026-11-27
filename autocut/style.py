@@ -72,6 +72,8 @@ class StyleProfile(BaseModel):
     elements: dict = Field(default_factory=dict)
     # how the references are cut: hook, B-roll, speed changes, freeze frames, transitions, montages
     cutting: dict = Field(default_factory=dict)
+    # picture look: cinematic bars, border, vignette, grain
+    look: dict = Field(default_factory=dict)
 
 
 # ---------------------------------------------------------------- per-reference measurements
@@ -412,6 +414,10 @@ def explain(p: StyleProfile) -> list[str]:
         from .cutting import explain as explain_cutting
 
         out += explain_cutting(p.cutting)
+    if p.look:
+        from .look import explain as explain_look
+
+        out += explain_look(p.look)
     return out
 
 
@@ -463,5 +469,11 @@ def analyze_references(paths: list[Path], name: str) -> StyleProfile:
         profile.cutting = cutting.summarize([cutting.measure_cutting(r.hash) for r in results], el_refs)
     except Exception as e:
         print(f"[autocut] cutting-style detection skipped: {e}")
+    try:
+        from . import look
+
+        profile.look = look.summarize([look.measure_look(r.hash) for r in results])
+    except Exception as e:
+        print(f"[autocut] look detection skipped: {e}")
     save_profile(profile)
     return profile

@@ -390,6 +390,28 @@ def cutting(
 
 
 @app.command()
+def look(
+    refs: List[Path] = typer.Argument(..., help="Reference videos."),
+    force: bool = typer.Option(False, help="Re-analyse even if cached."),
+) -> None:
+    """The picture look of reference videos: cinematic bars, border, vignette, film grain."""
+    from .ingest import ingest_paths
+    from .look import default_look, explain as explain_look, measure_look, summarize
+
+    results = []
+    for r in ingest_paths(refs):
+        with console.status(f"looking at the picture of {Path(r.path).name}…"):
+            m = measure_look(r.hash, force=force)
+        results.append(m)
+        console.print(f"[bold]{Path(r.path).name}[/bold]: bars {m['bars']:.0%} · border {m['border']:.0%} "
+                      f"{m['border_color'] or ''} · corners/centre {m['vignette']:.2f} · grain {m['grain']:.2f}")
+    s = summarize(results)
+    console.print(f"\nApplied to edits: {default_look(s)}")
+    for line in explain_look(s) or ["A clean picture: no bars, border, vignette or grain."]:
+        console.print(f"  • {line}")
+
+
+@app.command()
 def parse(instruction: str = typer.Argument(..., help='e.g. "funny 60 second tiktok with captions"')) -> None:
     """Convert an instruction into a structured EditSpec (and show what wasn't understood)."""
     from .intent import parse as _parse
@@ -636,9 +658,9 @@ def export(
     name: Optional[str] = typer.Option(None, help="Base file name (default: the JSON's name)."),
 ) -> None:
     """Export the timeline as FCPXML (Final Cut/Resolve), EDL, Premiere XML and SRT captions."""
-    from .export import FORMATS, export_all
+    from .export import FORMATS, export_all, with_timeline
 
-    sel = json.loads(selection.read_text())
+    sel = with_timeline(json.loads(selection.read_text()), selection.with_name(selection.stem + ".timeline.json"))
     base = name or selection.stem
     for p, (fmt, (_, desc)) in zip(export_all(sel, out_dir, base, sel.get("instruction") or base),
                                    FORMATS.items()):

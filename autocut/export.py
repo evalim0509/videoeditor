@@ -45,6 +45,21 @@ def _rate(fps: float) -> tuple[int, int, bool]:
     return tb, (1001, tb * 1000) if ntsc else (1, tb), ntsc
 
 
+def with_timeline(sel: dict, timeline_path) -> dict:
+    """Use the edit's timeline (cuts after pause removal, montage, hook and your editor changes)
+    when there is one. Speed changes, freeze frames, overlays, music and effects stay in autocut's
+    own render; the exported timeline has the cuts, in order, at normal speed."""
+    import json
+
+    p = Path(timeline_path) if timeline_path else None
+    if not p or not p.exists():
+        return sel
+    doc = json.loads(p.read_text())
+    clips = [{k: c[k] for k in ("hash", "start", "end", "text", "reason") if k in c} for c in doc.get("clips", [])
+             if not c.get("mute")]
+    return {**sel, "clips": clips or sel["clips"]}
+
+
 def timeline(sel: dict) -> tuple[list[Event], float]:
     clips = sel["clips"]
     if not clips:

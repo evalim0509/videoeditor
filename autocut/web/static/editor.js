@@ -27,6 +27,16 @@ const ICON = {
   back: '<svg viewBox="0 0 24 24"><path d="M13 6l-6 6 6 6M19 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   vol: '<svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>',
 };
+Object.assign(ICON, {
+  music: '<svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="6.5" cy="18" r="2.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17.5" cy="16" r="2.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
+  image: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 16l5-5 4 4 3-3 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>',
+  look: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 4a8 8 0 0 0 0 16z" fill="currentColor"/></svg>',
+  speed: '<svg viewBox="0 0 24 24"><path d="M4 18a8 8 0 1 1 16 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 18l4-6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>',
+  freeze: '<svg viewBox="0 0 24 24"><path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  trans: '<svg viewBox="0 0 24 24"><rect x="3" y="6" width="8" height="12" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="13" y="6" width="8" height="12" rx="1.5" fill="currentColor" opacity=".5"/></svg>',
+  pip: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><rect x="12" y="8" width="6" height="5" rx="1" fill="currentColor"/></svg>',
+});
+const TRANS = { none: "None", dip_black: "Fade through black", dip_white: "Fade through white", whip: "Whip", zoom: "Zoom blur", glitch: "Glitch" };
 const SWATCHES = ["#FFFFFF", "#111111", "#FFD84D", "#FF5A5F", "#45C9E0", "#7BE07B", "#C38BFF", "#FF9F43", "#FCD7E8", "#F7A538"];
 // fonts bundled with autocut (same ones the renderer uses); keys match elements.FONTS
 const FONTS = {
@@ -45,12 +55,14 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 
 // ------------------------------------------------------------------ time model (same as the server)
 const fps = () => E.doc.canvas.fps;
-const cdur = (c) => Math.max(1, Math.round((c.end - c.start) * fps())) / fps();
+const spd = (c) => Math.max(0.05, +(c.speed || 1));
+const cdur = (c) => Math.max(1, Math.round(((c.end - c.start) / spd(c) + Math.max(0, +(c.freeze || 0))) * fps())) / fps();
 function starts() { const m = {}; let t = 0; for (const c of E.doc.clips) { m[c.id] = t; t += cdur(c); } return m; }
 const total = () => E.doc.clips.reduce((s, c) => s + cdur(c), 0);
 function span(it, st = starts()) {
+  if (it.clip === undefined && it.t0 !== undefined) return [it.t0, Math.min(total(), it.t1)];   // music: whole-timeline
   const c = E.doc.clips.find((x) => x.id === it.clip); if (!c) return null;
-  const d = cdur(c), off = it.src !== undefined ? it.src - c.start : (it.offset || 0), du = it.dur || 0;
+  const d = cdur(c), off = it.src !== undefined ? (it.src - c.start) / spd(c) : (it.offset || 0), du = it.dur || 0;
   if (off >= d - 0.02 || off + Math.max(du, 0.01) <= 0) return null;
   const a = Math.max(0, off), b = du ? Math.min(d, off + du) : a;
   return [st[c.id] + a, st[c.id] + b];
@@ -64,7 +76,7 @@ function anchorAt(it, t) {
   t = Math.max(0, Math.min(total() - 0.05, t));
   const { clip, local } = clipAt(t);
   it.clip = clip.id;
-  if (it.src !== undefined) it.src = +(clip.start + local).toFixed(3); else it.offset = +local.toFixed(3);
+  if (it.src !== undefined) it.src = +Math.min(clip.end, clip.start + local * spd(clip)).toFixed(3); else it.offset = +local.toFixed(3);
 }
 const items = (track) => E.doc[track] || [];
 function findSel() {
@@ -158,7 +170,8 @@ function drawTime() { $("#ed-time").innerHTML = `<b>${fmt(E.t)}</b> / ${fmt(tota
 // ------------------------------------------------------------------ preview
 function seek() {
   const at = clipAt(E.t); if (!at) return;
-  const v = $("#ed-video"), want = at.clip.start + at.local;
+  const v = $("#ed-video"), want = at.clip.start + Math.min(at.local * spd(at.clip), at.clip.end - at.clip.start - 0.01);
+  v.playbackRate = Math.min(4, Math.max(0.25, spd(at.clip))); E.frozenAt = null;
   if (v.dataset.hash !== at.clip.hash) { v.dataset.hash = at.clip.hash; v.src = at.clip.proxy; v.addEventListener("loadedmetadata", () => { v.currentTime = want; }, { once: true }); }
   else if (Math.abs(v.currentTime - want) > 0.05) v.currentTime = want;
   E.cur = at.clip.id;
@@ -170,11 +183,17 @@ function play() {
   const tick = () => {
     if (!E || !E.playing) return;
     const at = clipAt(E.t), c = E.doc.clips.find((x) => x.id === E.cur) || at.clip, st = starts();
-    let t = st[c.id] + (v.currentTime - c.start);
+    let t = st[c.id] + (v.currentTime - c.start) / spd(c);
+    if (v.currentTime >= c.end - 0.5 / fps() && +(c.freeze || 0) > 0 && (E.frozenAt || 0) >= 0) {   // hold the last frame
+      if (!E.frozenAt) { E.frozenAt = performance.now(); v.pause(); }
+      t = st[c.id] + (c.end - c.start) / spd(c) + (performance.now() - E.frozenAt) / 1000;
+      if (t < st[c.id] + cdur(c)) { E.t = t; drawPreview(); drawTime(); E.raf = requestAnimationFrame(tick); return; }
+      E.frozenAt = -1;
+    }
     if (v.currentTime >= c.end - 0.5 / fps()) {
       const i = E.doc.clips.indexOf(c);
       if (i >= E.doc.clips.length - 1) { stop(); E.t = total(); drawTime(); return; }
-      E.t = st[E.doc.clips[i + 1].id] + 0.001; seek(); v.play().catch(() => { });
+      E.t = st[E.doc.clips[i + 1].id] + 0.001; seek(); E.frozenAt = null; v.play().catch(() => { });
       t = E.t;
     }
     E.t = Math.max(st[c.id], t);
@@ -243,6 +262,17 @@ function drawPreview() {
       text-shadow:-1px -1px 0 ${outline},1px -1px 0 ${outline},-1px 1px 0 ${outline},1px 1px 0 ${outline};
       transform:translate(-50%,-50%) rotate(${it.rotation || 0}deg) scale(${sc.toFixed(3)})">${shown}</div>`;
   }
+  for (const it of items("videos")) {
+    const sp = span(it, st); if (!sp || E.t < sp[0] || E.t > sp[1]) continue;
+    const src = `/api/projects/${E.pid}/thumb?hash=${it.hash}&t=${(+(it.from || 0) + (E.t - sp[0])).toFixed(1)}`;
+    html += it.mode === "pip"
+      ? `<img class="ed-pip" src="${src}" alt="" style="left:${it.x * W}px;top:${it.y * H}px;width:${(it.w || 0.33) * W}px">`
+      : `<img class="ed-broll" src="${src}" alt="">`;
+  }
+  const lk = E.doc.look || {};
+  if (lk.vignette) html += `<div class="ed-vig" style="opacity:${Math.min(1, 0.35 + lk.vignette * 0.6)}"></div>`;
+  if (lk.bars) html += `<div class="ed-bar" style="top:0;height:${Math.max(4, (H - W / 2.35) / 2)}px"></div><div class="ed-bar" style="bottom:0;height:${Math.max(4, (H - W / 2.35) / 2)}px"></div>`;
+  if (lk.border) html += `<div class="ed-border" style="border:${Math.max(2, (lk.border.size || 0.03) * Math.min(W, H))}px solid ${lk.border.color || "#fff"}"></div>`;
   ovs.innerHTML = html;
   const sel = E.sel && E.sel.type !== "clip" ? ovs.querySelector(`[data-id="${E.sel.id}"]`) : null;
   if (sel) {
@@ -309,7 +339,7 @@ function wirePreview() {
 }
 
 // ------------------------------------------------------------------ timeline
-const ROWS = { clips: 24, texts: 78, stickers: 112, sounds: 146, effects: 174 };
+const ROWS = { clips: 24, texts: 78, stickers: 112, sounds: 146, effects: 174, videos: 202, music: 230 };
 function drawTimeline() {
   const tl = $("#ed-tl"), inner = $("#ed-tl-inner"); if (!tl) return;
   const vw = tl.clientWidth, pad = vw / 2, T = total(), pps = E.pps, st = starts();
@@ -323,7 +353,9 @@ function drawTimeline() {
     const w = cdur(c) * pps, n = Math.max(1, Math.ceil(w / 100)), sel = E.sel && E.sel.type === "clip" && E.sel.id === c.id;
     let imgs = "";
     for (let k = 0; k < n; k++) imgs += `<img loading="lazy" src="${c.thumb}${(c.start + (k + 0.5) * (c.end - c.start) / n).toFixed(1)}" alt="">`;
-    h += `<div class="ed-clip ${sel ? "sel" : ""}" data-clip="${c.id}" style="left:${X(st[c.id])}px;top:${ROWS.clips}px;width:${w - 2}px;${sel ? "touch-action:none" : ""}">${imgs}
+    const badge = [c.hook ? "Hook" : "", c.montage ? "Montage" : "", spd(c) !== 1 ? `${spd(c)}×` : "", c.freeze ? "Freeze" : "", c.mute ? "Muted" : ""].filter(Boolean).join(" · ");
+    if (c.transition && c.transition.kind) h += `<div class="ed-trmark" style="left:${X(st[c.id]) - 9}px;top:${ROWS.clips + 14}px" title="${esc(TRANS[c.transition.kind] || c.transition.kind)}">⧓</div>`;
+    h += `<div class="ed-clip ${sel ? "sel" : ""}" data-clip="${c.id}" style="left:${X(st[c.id])}px;top:${ROWS.clips}px;width:${w - 2}px;${sel ? "touch-action:none" : ""}">${imgs}${badge ? `<span class="ed-badge">${badge}</span>` : ""}
       ${sel ? `<div class="ed-trim l" data-trim="l">|</div><div class="ed-trim r" data-trim="r">|</div>` : ""}</div>`;
   }
   h += `<button class="ed-addclip" id="ed-addclip" style="left:${X(T) + 10}px;top:${ROWS.clips + 6}px" aria-label="Add a moment">+</button>`;
@@ -338,6 +370,8 @@ function drawTimeline() {
   for (const it of items("stickers")) h += blk("stickers", it, "sticker", `<img src="${stickerUrl(it.asset)}" alt="">`);
   for (const it of items("sounds")) h += blk("sounds", { ...it, dur: 0.6 }, "sound", "♪ " + esc((it.asset.split(":")[1] || "").replace(/_/g, " ").replace(/\.\w+$/, "")));
   for (const it of items("effects")) h += blk("effects", it, "effect", { zoom: "Zoom", flash: "Flash", shake: "Shake", fade_out: "Fade out", fade_in: "Fade in" }[it.kind] || it.kind);
+  for (const it of items("videos")) h += blk("videos", it, "video", it.mode === "pip" ? "Picture-in-picture" : "B-roll");
+  for (const it of items("music")) h += blk("music", it, "music", `♪ ${esc(musicName(it.asset))}${it.duck !== false ? " · ducks under voice" : ""}`);
   inner.innerHTML = h;
   E.progScroll = true; tl.scrollLeft = E.t * pps;
   wireTimeline();
@@ -385,7 +419,9 @@ function wireTimeline() {
         el.onpointermove = null; el.onpointerup = null; setTimeout(() => (E.dragging = false), 0);
         if (!moved) return;
         E.hist.push(snap); E.future = []; E.version++;
-        anchorAt(it, sp0[0] + (m.clientX - x0) / E.pps); it.edited = true; drawAll(); scheduleSave();
+        if (el.dataset.track === "music") { const d = (m.clientX - x0) / E.pps, L = it.t1 - it.t0; it.t0 = +Math.max(0, Math.min(total() - 0.5, it.t0 + d)).toFixed(3); it.t1 = +(it.t0 + L).toFixed(3); }
+        else anchorAt(it, sp0[0] + (m.clientX - x0) / E.pps);
+        it.edited = true; drawAll(); scheduleSave();
       };
     };
   });
@@ -426,14 +462,18 @@ function drawTools() {
   let h = "";
   if (!s || !it) {
     h = tool("addtext", "text", "Add text") + tool("stickers", "sticker", "Stickers") + tool("sounds", "sound", "Sounds") + tool("effects", "fx", "Effects")
-      + tool("captions", "cc", "Captions") + tool("settings", "gear", "Settings") + tool("zoomin", "right", "Zoom in") + tool("zoomout", "left", "Zoom out");
+      + tool("music", "music", "Music") + tool("broll", "pip", "B-roll / PiP") + tool("captions", "cc", "Captions") + tool("look", "look", "Look")
+      + tool("cover", "image", "Cover") + tool("settings", "gear", "Settings") + tool("zoomin", "right", "Zoom in") + tool("zoomout", "left", "Zoom out");
   } else {
     h = tool("deselect", "back", "", "back");
-    if (s.type === "clip") h += tool("split", "split", "Split") + tool("moveL", "left", "Move left") + tool("moveR", "right", "Move right") + tool("dupclip", "dup", "Duplicate") + tool("delete", "trash", "Delete", "danger");
+    if (s.type === "clip") h += tool("split", "split", "Split") + tool("speed", "speed", "Speed") + tool("freeze", "freeze", "Freeze") + tool("transition", "trans", "Transition")
+      + tool("moveL", "left", "Move left") + tool("moveR", "right", "Move right") + tool("dupclip", "dup", "Duplicate") + tool("delete", "trash", "Delete", "danger");
     else if (s.track === "texts") h += tool("edittext", "pen", "Edit") + tool("style", "style", "Style") + tool("splititem", "split", "Split") + tool("dupitem", "dup", "Duplicate") + tool("delete", "trash", "Delete", "danger");
     else if (s.track === "stickers") h += tool("replace", "sticker", "Replace") + tool("dupitem", "dup", "Duplicate") + tool("delete", "trash", "Delete", "danger");
     else if (s.track === "sounds") h += tool("replacesound", "sound", "Replace") + tool("voldown", "vol", "Quieter") + tool("volup", "vol", "Louder") + tool("preview", "sound", "Listen") + tool("delete", "trash", "Delete", "danger");
     else if (s.track === "effects") h += tool("fxkind", "fx", "Change") + tool("dupitem", "dup", "Duplicate") + tool("delete", "trash", "Delete", "danger");
+    else if (s.track === "videos") h += tool("pipmode", "pip", it.mode === "pip" ? "Full screen" : "Small window") + tool("dupitem", "dup", "Duplicate") + tool("delete", "trash", "Delete", "danger");
+    else if (s.track === "music") h += tool("music", "music", "Change") + tool("delete", "trash", "Delete", "danger");
   }
   el.innerHTML = h;
   $$("[data-tool]", el).forEach((b) => b.onclick = () => runTool(b.dataset.tool));
@@ -455,6 +495,14 @@ function runTool(t) {
     case "sounds": pickSound((a) => { const n = { id: uid("s"), asset: a, gain_db: -6, edited: true, auto: false }; commit(() => { anchorAt(n, E.t); E.doc.sounds.push(n); E.sel = { type: "item", track: "sounds", id: n.id }; }); }); break;
     case "effects": pickEffect((k) => { const n = { id: uid("e"), kind: k, dur: k === "zoom" ? 2 : k === "flash" ? 0.12 : 0.4, scale: 1.15, edited: true, auto: false }; commit(() => { anchorAt(n, E.t); E.doc.effects.push(n); E.sel = { type: "item", track: "effects", id: n.id }; }); }); break;
     case "captions": captionsSheet(); break;
+    case "music": musicSheet(); break;
+    case "broll": brollSheet(); break;
+    case "look": lookSheet(); break;
+    case "cover": coverSheet(); break;
+    case "speed": speedSheet(it); break;
+    case "freeze": freezeSheet(it); break;
+    case "transition": transitionSheet(it); break;
+    case "pipmode": commit(() => { it.mode = it.mode === "pip" ? "full" : "pip"; if (it.mode === "pip") Object.assign(it, { x: it.x === 0.5 ? 0.75 : it.x, y: it.y === 0.5 ? 0.3 : it.y, w: it.w >= 1 ? 0.33 : it.w }); it.edited = true; }); break;
     case "settings": settingsSheet(); break;
     case "delete":
       commit(() => {
@@ -473,7 +521,7 @@ function runTool(t) {
       commit(() => {
         const cut = +(it.start + at.local).toFixed(3), b = { ...clone(it), id: uid("c"), start: cut }; it.end = cut;
         E.doc.clips.splice(E.doc.clips.indexOf(it) + 1, 0, b);
-        for (const tr of ["texts", "stickers", "sounds", "effects"]) for (const x of items(tr)) {
+        for (const tr of ["texts", "stickers", "sounds", "effects", "videos"]) for (const x of items(tr)) {
           if (x.clip !== it.id) continue;
           if (x.src !== undefined) { if (x.src >= cut) x.clip = b.id; } else if ((x.offset || 0) >= at.local) { x.clip = b.id; x.offset = +(x.offset - at.local).toFixed(3); }
         }
@@ -533,6 +581,100 @@ function styleText(it) {
     if (all) all.onclick = () => { commit(() => { for (const x of E.doc.texts) if (x.kind === "caption") { x.style = { ...clone(st) }; x.y = it.y; x.x = it.x; } }); toast("Applied to all captions."); };
   });
 }
+function chipsHtml(id, opts, cur) { return `<div class="ed-chips" id="${id}">${opts.map(([v, l]) => `<button data-v='${JSON.stringify(v)}' aria-pressed="${JSON.stringify(v) === JSON.stringify(cur)}">${l}</button>`).join("")}</div>`; }
+function onChips(s, id, fn) { $$(`#${id} button`, s).forEach((b) => b.onclick = () => { $$(`#${id} button`, s).forEach((x) => x.setAttribute("aria-pressed", x === b)); fn(JSON.parse(b.dataset.v)); }); }
+function speedSheet(c) {
+  sheet(`<h2>Speed</h2>${chipsHtml("sp", [[0.25, "0.25×"], [0.5, "0.5× slow-mo"], [1, "Normal"], [1.5, "1.5×"], [2, "2×"], [4, "4× timelapse"]], spd(c))}
+    <div class="toggle"><span>Mute the original sound</span><label class="switch"><input type="checkbox" id="mu" ${c.mute ? "checked" : ""}><span></span></label></div>
+    <p class="small muted">Sped-up or slowed-down speech sounds odd, so muting is usual — the music carries it.</p>`, (s) => {
+    onChips(s, "sp", (v) => { commit(() => { c.speed = v; if (v !== 1 && c.mute === undefined) c.mute = true; c.edited = true; }); });
+    $("#mu", s).onchange = (e) => commit(() => { c.mute = e.target.checked; });
+  });
+}
+function freezeSheet(c) {
+  sheet(`<h2>Freeze frame</h2><p class="small muted">Hold the clip's last frame.</p>${chipsHtml("fz", [[0, "None"], [0.5, "0.5 s"], [0.8, "0.8 s"], [1.5, "1.5 s"], [3, "3 s"]], +(c.freeze || 0))}`,
+    (s) => onChips(s, "fz", (v) => commit(() => { c.freeze = v; c.edited = true; })));
+}
+function transitionSheet(c) {
+  const cur = (c.transition && c.transition.kind) || "none";
+  sheet(`<h2>Transition into this clip</h2>${chipsHtml("tk", Object.entries(TRANS), cur)}
+    <label class="field">Length</label>${chipsHtml("td", [[0.25, "Quick"], [0.4, "Normal"], [0.8, "Slow"]], (c.transition && c.transition.dur) || 0.4)}`, (s) => {
+    onChips(s, "tk", (v) => commit(() => { c.transition = v === "none" ? null : { kind: v, dur: (c.transition && c.transition.dur) || 0.4 }; }));
+    onChips(s, "td", (v) => commit(() => { if (c.transition) c.transition.dur = v; }));
+  });
+}
+function musicName(id) { const m = ((E.lib && E.lib.music) || []).find((x) => x.id === id); return m ? m.name : String(id || "").replace(/^\w+:/, "").replace(/_/g, " "); }
+async function musicSheet() {
+  const lib = await library(), cur = items("music")[0];
+  sheet(`<h2>Music</h2>
+    <div class="stack" id="ml">${(lib.music || []).map((m) => `<div class="item"><button class="btn small-btn" data-play="${esc(m.url)}">▶</button>
+      <div class="grow">${esc(m.name)} <span class="small muted">${m.source}</span></div>
+      <button class="btn small-btn ${cur && cur.asset === m.id ? "primary" : ""}" data-use="${esc(m.id)}">${cur && cur.asset === m.id ? "Using" : "Use"}</button></div>`).join("")}</div>
+    <label class="btn block" style="margin-top:10px">Add your own music<input type="file" accept="audio/*" hidden id="up"></label>
+    ${cur ? `<label class="field">Volume</label><input type="range" id="mv" min="-30" max="-4" step="1" value="${cur.gain_db ?? -16}">
+    <div class="toggle"><span>Lower the music while I talk</span><label class="switch"><input type="checkbox" id="md" ${cur.duck !== false ? "checked" : ""}><span></span></label></div>
+    <button class="btn block danger" id="mrm" style="margin-top:10px">Remove music</button>` : ""}`, (s, close) => {
+    let audio = null;
+    $$("[data-play]", s).forEach((b) => b.onclick = () => { if (audio) audio.pause(); audio = new Audio(b.dataset.play); audio.play(); });
+    $$("[data-use]", s).forEach((b) => b.onclick = () => { if (audio) audio.pause(); close(); commit(() => {
+      if (cur) { cur.asset = b.dataset.use; cur.seek = 0; cur.edited = true; }
+      else E.doc.music = [{ id: uid("m"), asset: b.dataset.use, t0: 0, t1: +total().toFixed(3), seek: 0, gain_db: -16, duck: true, edited: true, auto: false }];
+    }); });
+    $("#up", s).onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const fd = new FormData(); fd.append("file", f); try { await api("/api/library/music", { method: "POST", body: fd }); E.lib = null; close(); musicSheet(); } catch (er) { toast(er.message, "err"); } };
+    if (cur) {
+      $("#mv", s).onchange = (e) => commit(() => { cur.gain_db = +e.target.value; cur.edited = true; });
+      $("#md", s).onchange = (e) => commit(() => { cur.duck = e.target.checked; cur.edited = true; });
+      $("#mrm", s).onclick = () => { close(); commit(() => { E.doc.music = []; E.sel = null; }); };
+    }
+  });
+}
+async function brollSheet() {
+  let rv;
+  try { rv = await api(`/api/projects/${E.pid}/edits/${E.eid}/review`); } catch (e) { toast(e.message, "err"); return; }
+  const ru = (rv.runner_ups || []).concat(rv.removed || []);
+  sheet(`<h2>Add B-roll or picture-in-picture</h2><p class="small muted">It plays over the picture at the playhead; your sound keeps going.</p>
+    ${chipsHtml("bm", [["full", "Full screen (B-roll)"], ["pip", "Small window"]], "full")}
+    ${ru.map((c, i) => `<div class="item"><img src="${c.thumb}" style="width:96px;border-radius:8px" alt="">
+      <div class="grow small">${fmt(c.start)}–${fmt(c.end)}<div class="muted">${esc((c.reason || "").slice(0, 70))}</div></div>
+      <button class="btn small-btn primary" data-i="${i}">Add</button></div>`).join("") || '<p class="muted">No other moments to use.</p>'}`, (s, close) => {
+    let mode = "full"; onChips(s, "bm", (v) => (mode = v));
+    $$("[data-i]", s).forEach((b) => b.onclick = () => {
+      const c = ru[+b.dataset.i]; close();
+      const n = { id: uid("v"), hash: c.hash, from: c.start, dur: Math.min(3, c.end - c.start), mode, x: mode === "pip" ? 0.75 : 0.5, y: mode === "pip" ? 0.3 : 0.5, w: mode === "pip" ? 0.33 : 1, edited: true, auto: false };
+      commit(() => { anchorAt(n, E.t); (E.doc.videos = E.doc.videos || []).push(n); E.sel = { type: "item", track: "videos", id: n.id }; });
+    });
+  });
+}
+function lookSheet() {
+  const lk = E.doc.look || (E.doc.look = {});
+  sheet(`<h2>Look</h2><p class="small muted">Starts like your references; change anything.</p>
+    <label class="field">Film grain</label><input type="range" id="lg" min="0" max="1" step="0.05" value="${lk.grain || 0}">
+    <label class="field">Vignette (darker corners)</label><input type="range" id="lv" min="0" max="1" step="0.05" value="${lk.vignette || 0}">
+    <label class="field">Soft glow</label><input type="range" id="lw" min="0" max="1" step="0.05" value="${lk.glow || 0}">
+    <div class="toggle"><span>Cinematic bars</span><label class="switch"><input type="checkbox" id="lb" ${lk.bars ? "checked" : ""}><span></span></label></div>
+    <div class="toggle"><span>Light leaks</span><label class="switch"><input type="checkbox" id="ll" ${lk.leaks ? "checked" : ""}><span></span></label></div>
+    <label class="field">Border</label>${chipsHtml("lc", [[null, "None"], ["#FFFFFF", "White"], ["#F4EDE4", "Cream"], ["#111111", "Black"], ["#FCD7E8", "Pink"]], lk.border ? lk.border.color : null)}
+    <p class="small muted">Grain, glow and light leaks show in the exported video.</p>`, (s) => {
+    const upd = (fn) => { commit(() => { fn(); lk.edited = true; E.doc.look = lk; }); };
+    $("#lg", s).onchange = (e) => upd(() => (lk.grain = +e.target.value));
+    $("#lv", s).onchange = (e) => upd(() => (lk.vignette = +e.target.value));
+    $("#lw", s).onchange = (e) => upd(() => (lk.glow = +e.target.value));
+    $("#lb", s).onchange = (e) => upd(() => (lk.bars = e.target.checked));
+    $("#ll", s).onchange = (e) => upd(() => (lk.leaks = e.target.checked));
+    onChips(s, "lc", (v) => upd(() => (lk.border = v ? { color: v, size: (lk.border && lk.border.size) || 0.03 } : null)));
+  });
+}
+function coverSheet() {
+  const cov = E.doc.cover || {};
+  sheet(`<h2>Cover image</h2>
+    <img id="cv-img" src="/api/projects/${E.pid}/edits/${E.eid}/cover?v=${Date.now()}" alt="" style="width:100%;border-radius:10px;background:#222;min-height:60px" onerror="this.style.display='none'">
+    <label class="field">Title on the cover</label><input type="text" id="cv-t" value="${esc(cov.text || "")}">
+    <button class="btn block" id="cv-f" style="margin-top:10px">Use the frame at the playhead</button>
+    <p class="small muted">The new cover is made when you export.</p>`, (s) => {
+    $("#cv-t", s).onchange = (e) => commit(() => { E.doc.cover = { ...(E.doc.cover || {}), text: e.target.value, edited: true }; });
+    $("#cv-f", s).onclick = () => { const at = clipAt(E.t); commit(() => { E.doc.cover = { ...(E.doc.cover || {}), clip: at.clip.id, offset: +Math.min(at.local * spd(at.clip), at.clip.end - at.clip.start - 0.05).toFixed(3), edited: true }; }); toast("This frame will be the cover."); };
+  });
+}
 async function pickSticker(cb) {
   const lib = await library();
   sheet(`<h2>Stickers</h2><div class="ed-grid">${lib.stickers.map((s) => `<button data-a="${esc(s.id)}" aria-label="${esc(s.name)}"><img src="${s.url}" alt="" loading="lazy"></button>`).join("")}</div>
@@ -579,7 +721,7 @@ function captionsSheet() {
 }
 function settingsSheet() {
   const o = E.doc.options;
-  const S = A.SETTINGS.filter((s) => ["aspect", "color_match", "face_follow", "loudness_lufs"].includes(s.key));
+  const S = A.SETTINGS.filter((s) => ["aspect", "color_match", "face_follow", "loudness_lufs", "voice_cleanup"].includes(s.key));
   sheet(`<h2>Settings</h2>${S.map((st) => st.type === "seg"
     ? `<label class="field">${st.label}</label><div class="seg" data-key="${st.key}">${st.options.map(([v, l]) => `<button data-val='${JSON.stringify(v)}' aria-pressed="${JSON.stringify(v) === JSON.stringify(o[st.key] ?? null)}">${l}</button>`).join("")}</div>`
     : `<div class="toggle"><span>${st.label}</span><label class="switch"><input type="checkbox" data-key="${st.key}" ${o[st.key] ? "checked" : ""}><span></span></label></div>`).join("")}

@@ -58,6 +58,13 @@ class RenderOptions(BaseModel):
     speed_ramps: Optional[bool] = None           # speed-ups / slow motion (in montages)
     freeze_frames: Optional[bool] = None
     transitions: Optional[bool] = None
+    # picture look (see look.py): None = like the references
+    look_bars: Optional[bool] = None             # cinematic black bars
+    look_border: Optional[bool] = None           # coloured border around the picture
+    look_vignette: Optional[bool] = None
+    look_grain: Optional[bool] = None
+    look_glow: Optional[bool] = None             # soft glow (only when you switch it on)
+    look_leaks: Optional[bool] = None            # light leaks (only when you switch them on)
 
     @classmethod
     def from_spec(cls, spec: EditSpec, base: "RenderOptions | None" = None) -> "RenderOptions":

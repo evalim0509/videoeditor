@@ -558,7 +558,9 @@ def create_app() -> FastAPI:
         e = P.find_edit(p, eid)
         if not e or not e.get("selection"):
             raise HTTPException(404, "Edit not found.")
-        sel = _json.loads(Path(e["selection"]).read_text())
+        from ..export import with_timeline
+
+        sel = with_timeline(_json.loads(Path(e["selection"]).read_text()), e.get("timeline"))
         name = _re.sub(r"[^\w\-]+", "_", f"{p['name']}_{eid}").strip("_")
         title = f"{p['name']} — {e['instruction']}"
         if format == "zip":

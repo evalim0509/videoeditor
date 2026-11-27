@@ -668,3 +668,49 @@ Legend: [x] done and verified on `test_footage/` · [ ] not started · **[ME]** 
 - Tests: `tests/test_cutting.py` (synthetic reference `tests/synth_cutting.py`: dip/whip/glitch,
   freeze, montage, speed-up + slow-mo found; render of speed/freeze/mute/dip/picture-in-picture
   with exact length, frozen frames, black dip and silence).
+
+### Vlog elements, batch 4 — picture look + editor controls for everything
+- `autocut/look.py` (stage `look_ref`, CLI `autocut look <refs>`):
+  - Cinematic bars: what surrounds the real picture is black, and the picture is ≥ 2:1.
+  - Border: an even, non-black margin on all sides (< 16 %), with its colour.
+  - Vignette: corners < 72 % of the centre's brightness in ≥ 60 % of frames.
+  - Grain: fine noise that changes between consecutive frames in flat, still areas (12 frame pairs).
+    Clean footage measures 0.45–0.8, a grainy reference 1.1+; threshold 1.0. A single-frame noise
+    measure didn't work: compression texture looked like grain.
+  - Glow and light leaks couldn't be measured reliably (glow halo width was the same everywhere;
+    the warm-edge leak measure missed a synthetic leak and fired on Paris), so they are manual
+    switches only.
+  - Results: Paris has none of these; the synthetic references are recognised; your clip has none.
+- Applied as `doc["look"]` = {bars, border, vignette, grain, glow, leaks} → one linear FFmpeg chain
+  after transitions and overlays, under stickers and text:
+  - glow = negative unsharp + slight lift;
+  - leaks = slow warm brightness pulse;
+  - vignette, noise for grain, drawbox for bars, scale + pad for the border.
+  RenderOptions `look_bars / look_border / look_vignette / look_grain / look_glow / look_leaks`.
+- Editor (all new items editable):
+  - New timeline rows: B-roll / picture-in-picture (pink) and music (teal, drag to move).
+  - Clip badges (Hook, Montage, 2×, Freeze, Muted) and transition markers.
+  - Clip tools: Speed (0.25–4×, mute original sound), Freeze (0–3 s), Transition (none / through
+    black / through white / whip / zoom / glitch, quick–slow).
+  - Root tools:
+    - Music: listen to tracks, use one, upload your own, volume, ducking on/off, remove.
+    - B-roll / PiP: add another moment over the picture, as full screen or a small window.
+    - Look: grain / vignette / glow sliders, bars, light leaks, border colour.
+    - Cover: retype the title, use the frame at the playhead.
+    - Settings: added voice clean-up.
+  - Preview: speed (playbackRate) and freeze frames play as rendered; B-roll / PiP thumbnails;
+    vignette / bars / border overlays.
+  - Dark sheet headers.
+  - Checked on an iPhone 13 emulation: all rows, badges and sheets work, edits auto-save (look and
+    speed changes round-trip through the server), no script errors.
+- Exports for editing apps now use the edit's timeline: cuts after pause removal, montage, hook and
+  your editor changes, at normal speed. Overlays, music and effects stay in autocut's own render.
+- App settings: "Picture look" section; settings grouped (Sound / Effects & vlog elements / Picture
+  look / Titles & stickers).
+- Final check: Paris style rebuilt with every detector. A 45-second request gives a 42.8 s edit:
+  - montage with a slow-motion shot, a B-roll cutaway, ducked music;
+  - captions of your voice (incl. your correction "Yeah, it is. Do you want some?");
+  - intro title + script chapter titles;
+  - warm Paris colour grade (distinct look → matched), cover image;
+  - −14.1 LUFS.
+- Tests: `tests/test_look.py` (detection positives/negatives, all filters render at the right size).
