@@ -34,7 +34,7 @@ from .options import RenderOptions
 from .style import ASPECTS, StyleProfile
 
 VERSION = 1
-TRACKS = ("texts", "stickers", "sounds", "effects")
+TRACKS = ("texts", "stickers", "sounds", "effects", "videos")
 
 
 def _id(prefix: str) -> str:
@@ -188,9 +188,12 @@ def effect_items(doc: dict, selection: dict, profile: StyleProfile | None, opts:
         return fas[h]
 
     # zoom cuts (punch-ins) at word gaps
-    seg_len = target_segment_length(profile, opts.punch_in_spacing) if opts.punch_ins else None
+    want_zoom = opts.punch_ins if opts.punch_ins is not None else (profile is None or on.get("zoom", False))
+    seg_len = target_segment_length(profile, opts.punch_in_spacing) if want_zoom else None
     if seg_len:
         for c in clips:
+            if c.get("mute") or c.get("hook"):
+                continue
             pts = plan_punch_ins(fa(c["hash"]), c["start"], c["end"], seg_len)
             bounds = [c["start"]] + pts + [c["end"]]
             for k in range(1, len(bounds) - 1, 2):
@@ -279,7 +282,8 @@ def music_items(doc: dict, profile: StyleProfile | None, opts: RenderOptions) ->
     tempo-matched to the references; ducked under your voice."""
     from . import music
 
-    want = opts.music if opts.music is not None else bool(profile and profile.music_share >= 0.3)
+    want = opts.music if opts.music is not None else (bool(profile and profile.music_share >= 0.3)
+                                                      or any(c.get("montage") for c in doc["clips"]))
     if not want:
         return []
     try:
@@ -306,23 +310,11 @@ def build_document(selection: dict, spec: EditSpec | None = None, profile: Style
            "clips": [{"id": c.get("id") or _id("c"), "hash": c["hash"], "start": round(c["start"], 3),
                       "end": round(c["end"], 3), "text": c.get("text", ""), "reason": c.get("reason", "")}
                      for c in selection["clips"]],
-           "texts": [], "stickers": [], "sounds": [], "effects": [], "music": []}
+           "texts": [], "stickers": [], "sounds": [], "effects": [], "music": [], "videos": []}
     for src, dst in zip(selection["clips"], doc["clips"]):
         for k in ("speed", "freeze", "mute", "transition", "montage"):
             if k in src:
                 dst[k] = src[k]
-    if opts.remove_pauses:   # cut "um"s and long pauses out of speech (never mid-word)
-        from .tighten import tighten
-
-        doc["clips"] = tighten(doc["clips"], max_pause=opts.max_pause)
-    doc["canvas"] = _canvas(selection, opts)
-    captions = opts.captions if opts.captions is not None else bool(profile and profile.captions_present)
-    if captions:
-        doc["texts"] = caption_items(doc, selection, profile, opts)
-    for k, v in effect_items(doc, selection, profile, opts).items():
-        doc[k] = v
-    # vlog text elements (intro / chapters / commentary / outro / date stamp) and fades
-    from . import titles
     from .select import FileAnalysis
 
     fas: dict = {}
@@ -331,6 +323,23 @@ def build_document(selection: dict, spec: EditSpec | None = None, profile: Style
         if h not in fas:
             fas[h] = FileAnalysis(h)
         return fas[h]
+
+    if opts.remove_pauses:   # cut "um"s and long pauses out of speech (never mid-word)
+        from .tighten import tighten
+
+        doc["clips"] = tighten(doc["clips"], max_pause=opts.max_pause)
+    if not keep:             # hook / montage / freeze / transitions / B-roll like the references
+        from .cutplan import plan
+
+        plan(doc, profile, opts, fa, target=spec.target_duration)
+    doc["canvas"] = _canvas(selection, opts)
+    captions = opts.captions if opts.captions is not None else bool(profile and profile.captions_present)
+    if captions:
+        doc["texts"] = caption_items(doc, selection, profile, opts)
+    for k, v in effect_items(doc, selection, profile, opts).items():
+        doc[k] = v
+    # vlog text elements (intro / chapters / commentary / outro / date stamp) and fades
+    from . import titles
 
     fps = doc["canvas"]["fps"]
     clip_len = lambda c: clip_frames(c, fps) / fps  # noqa: E731
@@ -372,10 +381,11 @@ def normalize(doc: dict) -> dict:
         fa.words = (effective_transcript(c["hash"]) or {"words": []})["words"]
         fa.duration = float(m["meta"]["duration"])
         s, e = max(0.0, float(c["start"])), min(fa.duration, float(c["end"]))
-        if not fa.is_safe(s):
-            s = fa.safe_before(s, 0.0)
-        if not fa.is_safe(e):
-            e = fa.safe_after(e, fa.duration)
+        if not c.get("mute"):   # muted shots have no speech to protect
+            if not fa.is_safe(s):
+                s = fa.safe_before(s, 0.0)
+            if not fa.is_safe(e):
+                e = fa.safe_after(e, fa.duration)
         if e - s < 0.3:
             continue
         cl = {**c, "id": c.get("id") or _id("c"), "start": round(s, 3), "end": round(e, 3)}
@@ -505,7 +515,17 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 def render_extras(doc: dict, starts: dict, W: int, H: int) -> dict:
     """Transitions at cuts, video overlays (B-roll / picture-in-picture) and the picture look."""
-    return {}
+    trans = [{"t": starts[c["id"]], **c["transition"]} for i, c in enumerate(doc["clips"])
+             if i > 0 and isinstance(c.get("transition"), dict) and c["transition"].get("kind")]
+    videos = []
+    for v in doc.get("videos", []):
+        span = resolve_time(doc, v, starts)
+        if span and span[1] - span[0] > 0.1 and db.get_media(v["hash"]):
+            videos.append({"hash": v["hash"], "src": float(v.get("from", 0.0)), "t0": span[0], "t1": span[1],
+                           "mode": v.get("mode", "full"), "x": v.get("x", 0.75), "y": v.get("y", 0.3),
+                           "w": v.get("w", 0.33)})
+    look = look_filters(doc, W, H) if "look_filters" in globals() else []
+    return {"transitions": trans, "videos": videos, "look": look}
 
 
 def render_document(doc: dict, out: Path, *, profile: StyleProfile | None = None, preview: bool = True,
@@ -528,7 +548,10 @@ def render_document(doc: dict, out: Path, *, profile: StyleProfile | None = None
     work.mkdir(parents=True, exist_ok=True)
     try:
         luts: dict[str, Path] = {}
-        if opts.color_match and profile and profile.lab_mean:
+        from .cutplan import distinct_look
+
+        color = opts.color_match if opts.color_match is not None else distinct_look(profile)
+        if color and profile and profile.lab_mean:
             for h in {c["hash"] for c in doc["clips"]}:
                 sm, ss = footage_lab_stats(h, [(c["start"], c["end"]) for c in doc["clips"] if c["hash"] == h])
                 luts[h] = make_color_lut(sm, ss, profile.lab_mean, profile.lab_std, work / f"{h[:10]}.cube")

@@ -34,7 +34,7 @@ def test_project_crud_and_settings(client):
     r = client.patch(f"/api/projects/{p['id']}", json={"options": {"caption_case": "lower", "aspect": "9:16"},
                                                         "instruction": "funny 30 seconds"})
     assert r.json()["options"]["caption_case"] == "lower" and r.json()["options"]["aspect"] == "9:16"
-    assert r.json()["options"]["color_match"] is False  # untouched defaults stay
+    assert r.json()["options"]["color_match"] is None  # untouched defaults stay (None = like the references)
     assert client.patch(f"/api/projects/{p['id']}", json={"options": {"caption_case": "wavy"}}).status_code == 400
     assert client.post(f"/api/projects/{p['id']}/edits", json={"instruction": "x"}).status_code == 400  # no footage
     assert client.delete(f"/api/projects/{p['id']}").json()["ok"]

@@ -38,6 +38,6 @@ def test_find_replace_fuzzy(tmp_home):
 
 def test_render_options_defaults_and_spec():
     o = RenderOptions()
-    assert o.aspect is None and o.caption_style == "static" and o.color_match is False
+    assert o.aspect is None and o.caption_style == "static" and o.color_match is None  # None = like the references
     o2 = RenderOptions.from_spec(EditSpec(aspect_ratio="9:16", captions=True))
     assert o2.aspect == "9:16" and o2.captions is True

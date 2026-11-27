@@ -4,17 +4,17 @@
 
 | # | Element | Choice | Built yet? |
 |---|---|---|---|
-| 1 | Hook opening (best moment first) | Follow | partly (hook-first by mood; not yet from references) |
+| 1 | Hook opening (best moment first) | Follow | **yes** (cold open before the reference's title) |
 | 2 | Intro title card | Follow | **yes** (batch 1) |
 | 3 | Location / chapter titles | Follow | **yes** (named from the picture) |
 | 4 | Outro / end card | Follow | **yes** (card + fade to black) |
 | 5 | Jump cuts & fast pacing (tighten pauses) | Follow | partly (pacing via clip lengths) |
-| 6 | Zoom cuts (punch-ins) | Follow | yes (currently always on → change to follow) |
-| 7 | Speed-ups / timelapse | Follow | no |
-| 8 | Slow motion | Follow | no |
-| 9 | B-roll cutaways over speech | Follow | no |
-| 10 | Montage sections to the beat | Follow | no |
-| 11 | Picture-in-picture / split screen | Follow | no |
+| 6 | Zoom cuts (punch-ins) | Follow | **yes** (now follows the references) |
+| 7 | Speed-ups / timelapse | Follow | **yes** (in montages) |
+| 8 | Slow motion | Follow | **yes** (in montages) |
+| 9 | B-roll cutaways over speech | Follow | **yes** |
+| 10 | Montage sections to the beat | Follow | **yes** (muted shots over the music) |
+| 11 | Picture-in-picture / split screen | Follow | renderer + editor (split screen is detected; picture-in-picture isn't detected automatically) |
 | 12 | Captions of your voice | Follow | yes (follows preset captions) |
 | 13 | Commentary / inner-thought text (suggested, editable) | Follow | **yes** |
 | 14 | Text animations (pop, fade, typewriter, slide) | Follow | **yes** |
@@ -24,10 +24,10 @@
 | 18 | Arrows & circles | Follow | **yes** (when the reference has them, they're lifted like stickers) |
 | 19 | Frames & borders | Follow | no |
 | 20 | Texture overlays (grain, light leaks, dust, VHS, glow) | Follow | no |
-| 21 | Colour grade matched to references | **Follow** (changed from "off") | yes (switch default) |
-| 22 | Transitions (flash, fade, whip, zoom, glitch) | Follow | flash only |
+| 21 | Colour grade matched to references | **Follow** (changed from "off") | **yes** (when the references have a distinct look) |
+| 22 | Transitions (flash, fade, whip, zoom, glitch) | Follow | **yes** (flash, dip to black/white, whip, zoom, glitch; dissolves only detected on steady shots) |
 | 23 | Camera shake | Follow | yes |
-| 24 | Freeze frames | Follow | no |
+| 24 | Freeze frames | Follow | **yes** |
 | 25 | Background music from your music folder | Follow | **yes** (tempo-matched; 2 built-in beds until you add music) |
 | 26 | Music ducking under speech | **Always** | **yes** (~10 dB under your voice) |
 | 27 | Sound effects | Follow | yes |

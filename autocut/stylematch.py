@@ -462,7 +462,9 @@ def render_styled(selection: dict, out: Path, *, spec: EditSpec | None = None,
     save(doc_path, doc)
     info = render_document(doc, out, profile=profile, preview=preview, progress=progress)
     info.update({"aspect": options.aspect or "source", "captions": info["texts"],
-                 "color_matched": bool(options.color_match and profile and profile.lab_mean),
+                 "color_matched": bool((options.color_match if options.color_match is not None else
+                                        __import__("autocut.cutplan", fromlist=["x"]).distinct_look(profile))
+                                       and profile and profile.lab_mean),
                  "segments": len(doc["clips"]) + info["zooms"] * 2, "punch_ins": info["zooms"] * 2,
                  "style": profile.name if profile else None, "options": options.model_dump(),
                  "timeline": str(doc_path)})

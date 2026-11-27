@@ -70,6 +70,8 @@ class StyleProfile(BaseModel):
     effects: dict = Field(default_factory=dict)
     # vlog text & graphics: intro/chapter/outro titles, commentary, date stamp, lifted stickers
     elements: dict = Field(default_factory=dict)
+    # how the references are cut: hook, B-roll, speed changes, freeze frames, transitions, montages
+    cutting: dict = Field(default_factory=dict)
 
 
 # ---------------------------------------------------------------- per-reference measurements
@@ -406,6 +408,10 @@ def explain(p: StyleProfile) -> list[str]:
         from .elements import explain as explain_elements
 
         out += explain_elements(p.elements)
+    if p.cutting:
+        from .cutting import explain as explain_cutting
+
+        out += explain_cutting(p.cutting)
     return out
 
 
@@ -446,8 +452,16 @@ def analyze_references(paths: list[Path], name: str) -> StyleProfile:
     try:
         from . import elements
 
-        profile.elements = elements.summarize([elements.measure_elements(r.hash) for r in results])
+        el_refs = [elements.measure_elements(r.hash) for r in results]
+        profile.elements = elements.summarize(el_refs)
     except Exception as e:
+        el_refs = None
         print(f"[autocut] text/graphics detection skipped: {e}")
+    try:
+        from . import cutting
+
+        profile.cutting = cutting.summarize([cutting.measure_cutting(r.hash) for r in results], el_refs)
+    except Exception as e:
+        print(f"[autocut] cutting-style detection skipped: {e}")
     save_profile(profile)
     return profile

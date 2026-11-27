@@ -163,7 +163,8 @@ def text_items(doc: dict, profile, opts: RenderOptions, fa: Callable, clip_start
         st = _style(el, "intro", opts, default_font="serif_italic", default_anim="fade", default_size=0.08)
         seconds = float(np.clip((el.get("intro") or {}).get("seconds", 3.0), 1.8, 5.0))
         ref = el.get("intro") or {}
-        add(clips[0], 0.3, seconds, opts.title or suggest_title(clips), "title", st, ref.get("x", 0.5), ref.get("y", 0.45))
+        first = next((c for c in clips if not c.get("hook")), clips[0])   # after the hook, if any
+        add(first, 0.3, seconds, opts.title or suggest_title(clips), "title", st, ref.get("x", 0.5), ref.get("y", 0.45))
     if on["outro_text"]:
         ref = el.get("outro") or {}
         st = _style(el, "outro", opts, default_font="serif_italic", default_anim="fade", default_size=0.06)

@@ -161,8 +161,10 @@ def render_timeline(clips: list[TimelineClip], out: Path, *, fps: float | None =
             if abs(c.speed - 1.0) > 1e-3:
                 vf += [f"setpts=PTS/{c.speed:.4f}", f"fps={fps}"]
             vf += list(c.video_filters or [])
-            if c.freeze > 0:
-                vf += [f"tpad=stop_mode=clone:stop_duration={c.freeze:.3f}"]
+            if c.freeze > 0:   # end the clip, then hold its last frame
+                src_frames = max(1, int(round((c.end - c.start) / max(0.05, c.speed) * fps)))
+                vf += [f"trim=end_frame={src_frames}", "setpts=PTS-STARTPTS",
+                       f"tpad=stop_mode=clone:stop_duration={c.freeze:.3f}"]
             # fit into the output frame (scale + pad only if the clip's shape differs)
             vf += [f"scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos",
                    f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black", "setsar=1", "format=yuv420p"]

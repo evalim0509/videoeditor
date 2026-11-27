@@ -22,10 +22,10 @@ class RenderOptions(BaseModel):
     caption_scale: float = 1.0                   # 1.0 = sized like the reference
     caption_position: Literal["auto", "bottom", "middle", "top"] = "auto"
     caption_speakers: Literal["me", "all"] = "me"   # only caption your own voice
-    punch_ins: bool = True                       # zoom cuts inside long clips (pacing)
+    punch_ins: Optional[bool] = None             # zoom cuts inside long clips; None = like the references
     punch_in_spacing: Optional[float] = None     # seconds between zoom cuts; None = auto (≥ 4 s)
     face_follow: bool = True                     # keep faces framed when cropping
-    color_match: bool = False                    # move colours toward the reference look
+    color_match: Optional[bool] = None           # copy the references' colour grade; None = when distinct
     beat_sync: bool = True                       # cut on the beat when the reference does
     loudness_lufs: float = -14.0
     # effects: None = do what the reference videos do; True/False = your choice
@@ -51,6 +51,13 @@ class RenderOptions(BaseModel):
     music_track: Optional[str] = None            # asset id; None = best tempo match
     music_volume: float = -16.0                  # dB under the dialogue before ducking
     music_duck: bool = True
+    # cutting (see cutting.py / cutplan.py): None = like the references
+    hook: Optional[bool] = None                  # best moment first, before the title
+    broll: Optional[bool] = None                 # cut away to other shots while you talk
+    montage: Optional[bool] = None               # quick muted shots over the music
+    speed_ramps: Optional[bool] = None           # speed-ups / slow motion (in montages)
+    freeze_frames: Optional[bool] = None
+    transitions: Optional[bool] = None
 
     @classmethod
     def from_spec(cls, spec: EditSpec, base: "RenderOptions | None" = None) -> "RenderOptions":

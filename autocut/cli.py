@@ -362,6 +362,34 @@ def elements(
 
 
 @app.command()
+def cutting(
+    refs: List[Path] = typer.Argument(..., help="Reference videos."),
+    force: bool = typer.Option(False, help="Re-analyse even if cached."),
+) -> None:
+    """How reference videos are cut: hook, B-roll, speed-ups / slow motion, freeze frames,
+    transitions (dip to black/white, whip, zoom, glitch, dissolve) and montages."""
+    from .cutting import _speed_kinds, explain as explain_cut, measure_cutting, summarize
+    from .elements import measure_elements
+    from .ingest import ingest_paths
+
+    results, els = [], []
+    for r in ingest_paths(refs):
+        with console.status(f"studying the cutting of {Path(r.path).name}…"):
+            m = measure_cutting(r.hash, force=force)
+            els.append(measure_elements(r.hash))
+        results.append(m)
+        fast, slow = _speed_kinds(m["motion"])
+        console.print(f"\n[bold]{Path(r.path).name}[/bold]: {m['cuts']} cuts, B-roll {m['broll_share']:.0%} of talking, "
+                      f"{fast} sped-up / {slow} slow-motion shots, {len(m['freezes'])} freeze frames, "
+                      f"{len(m['montages'])} montages")
+        for t in m["transitions"]:
+            console.print(f"  transition {t['t']:6.1f}s  {t['kind']}")
+    console.print()
+    for line in explain_cut(summarize(results, els)) or ["Plain cuts — no hook, montage, speed changes or transitions."]:
+        console.print(f"  • {line}")
+
+
+@app.command()
 def parse(instruction: str = typer.Argument(..., help='e.g. "funny 60 second tiktok with captions"')) -> None:
     """Convert an instruction into a structured EditSpec (and show what wasn't understood)."""
     from .intent import parse as _parse

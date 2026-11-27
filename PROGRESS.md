@@ -624,3 +624,47 @@ Legend: [x] done and verified on `test_footage/` · [ ] not started · **[ME]** 
   (like reference / on / off), music volume, lower music while I talk.
 - Tests: `tests/test_sound.py` (pause/filler cuts never mid-word and keep laughs, ducking depth
   measured in the music's low band, clean-up lowers hiss, tempo picking incl. half time).
+
+### Vlog elements, batch 3 — cutting (follow the references)
+- `autocut/cutting.py` (stage `cutting_ref`, CLI `autocut cutting <refs>`), per reference:
+  - B-roll share: talking seconds (PANNs speech ≥ 0.5) with no face in the picture.
+  - Speed: optical flow per shot (10 fps). Handheld jitter becomes big and jerky when sped up, and
+    smooth when slowed down. Speed-up = motion > 1.8× the reference's median, jerk > 1.5× median,
+    and still sharp (fast handheld footage smears instead). Slow motion = no talking, moving, jerk
+    < 0.45× median. Needs ≥ 2 such shots per reference. Smooth stabilised pans can look like slow
+    motion; the effect on an edit is mild (one montage shot at half speed).
+  - Freeze frames: identical frames ≥ 0.6 s on a detailed picture, mid-video.
+  - Transitions per cut (15 fps around it):
+    - dip to black/white: the luma valley/peak spans ≥ 3 frames;
+    - whip: horizontal detail drops below 70 % of both shots' own level, or a fast pan with blur;
+    - zoom: strong expansion with blur;
+    - glitch: R/B channels shift only at the cut;
+    - dissolve: a separate scan for frames that are a half-and-half mix. Reliable on steady shots
+      only; handheld motion hides it.
+  - Montage: runs of ≥ 4 shots ≤ 1.5 s with music and no talking.
+  - Split screen: a strong straight divider in the middle.
+  - Hook: the reference's intro title starts ≥ 2.5 s in (from elements.py).
+- Enabled when (`ENABLE_AT`): hook in ≥ half the references, B-roll ≥ 30 % of talking, transitions on
+  ≥ 15 % of cuts, montage ≥ 0.2/min, freeze ≥ 0.4/min, speed ≥ 0.5/min (and ≥ 2 shots).
+  Paris reference: B-roll 53 %, montage (its 13-shot "paris preview"), slow motion (4 smooth pans),
+  1 dip to black on 35 cuts (no transitions), no freeze/hook. Your clip: nothing.
+- Applying (`autocut/cutplan.py`, before captions/effects so everything lines up):
+  - freeze 0.8 s right after the funniest line (the clip is split at the next word gap);
+  - hook = the best moment (±1.5 s, word-safe) inserted first, with the intro title after it;
+  - montage = 4–8 diverse (CLIP) moments without talking (and preferably without faces), muted,
+    with one at 2× / one at 0.5× when the references use speed changes; music switches on for it;
+  - transitions at cuts between different moments (not inside a tightened sentence or a montage),
+    in the references' proportions (dissolve → dip to black);
+  - B-roll = full-frame cutaways (`doc["videos"]`, 2.5 s at 35 % into long talking clips) from
+    moments without talking;
+  - then the weakest moments are dropped so the edit stays near the requested length (45 s → 46.3 s).
+- Zoom cuts (`punch_ins`) and colour (`color_match`) now default to "like the references": zoom when
+  the references zoom (or without references); colour when the references have a distinct grade
+  (warmth > 6, a* > 4, saturation < 0.22 or > 0.5, contrast < 0.16 or > 0.28).
+- Renderer: freeze trims the clip before holding its last frame (found by the test: otherwise the
+  video kept running under the "freeze").
+- App settings: hook, montage, B-roll, speed-ups & slow motion, freeze frames, transitions (like
+  reference / on / off); zoom cuts and colour grade became three-way too.
+- Tests: `tests/test_cutting.py` (synthetic reference `tests/synth_cutting.py`: dip/whip/glitch,
+  freeze, montage, speed-up + slow-mo found; render of speed/freeze/mute/dip/picture-in-picture
+  with exact length, frozen frames, black dip and silence).
